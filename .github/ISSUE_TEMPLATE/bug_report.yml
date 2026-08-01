@@ -1,0 +1,111 @@
+name: Bug report
+description: Something in llmgps does not work as expected.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please remove API keys, tokens and personal data from anything you paste.
+
+  - type: input
+    id: version
+    attributes:
+      label: llmgps version / commit
+      description: Docker image tag, release, or `git rev-parse --short HEAD`.
+      placeholder: "ghcr.io/leodenglovescode/llmgps:main, or commit abc1234"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How are you running it?
+      options:
+        - Docker
+        - Local dev (npm run dev)
+        - Local production build (npm run build && npm run start)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Node version (`node -v`) if running locally, and browser.
+      placeholder: "Ubuntu 24.04, Node 22.12, Firefox 133"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Which mode?
+      options:
+        - Single
+        - GPS
+        - Debate
+        - Not mode-specific (settings, history, auth, etc.)
+    validations:
+      required: true
+
+  - type: input
+    id: provider
+    attributes:
+      label: Affected provider / model
+      description: If the problem is tied to a specific provider or model, name it. Otherwise write "n/a".
+      placeholder: "deepseek / deepseek-reasoner, or n/a"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exact error text shown in the UI, if any.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: |
+        Server logs are in `./logs/llmgps-YYYY-MM-DD.log` (or `LLMGPS_LOG_DIR`), plus the browser console.
+        **Redact API keys, proxy credentials and anything personal before pasting.**
+      render: text
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Proxy in use, Ollama setup, web search provider, compression/rolling context enabled, etc.
+
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed API keys, tokens and personal data from everything pasted above.
+          required: true
+        - label: I searched existing issues for this problem.
+          required: true

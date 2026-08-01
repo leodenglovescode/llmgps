@@ -1,0 +1,73 @@
+name: Feature request
+description: Suggest a capability or improvement.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the situation you hit, not the solution you have in mind. This is the most useful part.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: What should llmgps do instead? Be concrete about the user-visible result.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Including "do nothing" and existing workarounds.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Orchestration (GPS / debate / consensus)
+        - Provider or model integration
+        - Web search / retrieval
+        - Settings & persistence
+        - Frontend / UX
+        - Local models (Ollama)
+        - Cost & performance
+        - Evaluation & benchmarking
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Rough scope
+      options:
+        - Small — one file, contained change
+        - Medium — a few files, no contract changes
+        - Large — touches the workflow, settings persistence, or the streaming contract
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: cost
+    attributes:
+      label: Cost implications
+      description: Would this add, remove or reorder model calls? llmgps fans out to multiple paid APIs, so this matters.
+
+  - type: dropdown
+    id: contributing
+    attributes:
+      label: Would you like to implement this?
+      options:
+        - "Yes, I would like to work on it"
+        - "Yes, but I would want guidance first"
+        - "No, just proposing it"
+    validations:
+      required: true

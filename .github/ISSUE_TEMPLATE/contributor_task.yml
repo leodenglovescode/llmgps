@@ -1,0 +1,72 @@
+name: Contributor task / proposal
+description: You want to work on something. Describe it here before opening a PR.
+title: "[Task] "
+labels: ["help wanted"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this to claim a piece of work or propose a change you intend to implement.
+        See [CONTRIBUTING.md](https://github.com/leodenglovescode/llmgps/blob/main/CONTRIBUTING.md)
+        for setup, architecture orientation and checklists.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - LLM orchestration (fan-out, consensus, debate rounds)
+        - Provider / model integration
+        - Retrieval & evidence grounding
+        - Cost reduction (caching, routing, token accounting)
+        - Evaluation & benchmarking
+        - Settings & encrypted persistence
+        - Frontend / UX
+        - Local models (Ollama)
+        - Reliability & testing
+        - Localization
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What do you want to change?
+      description: What is the current behavior, and what would it become?
+    validations:
+      required: true
+
+  - type: textarea
+    id: files
+    attributes:
+      label: Relevant files (if known)
+      description: Paths you expect to touch. Rough guesses are fine.
+      placeholder: |
+        src/lib/gps.ts
+        src/components/llmgps-shell.tsx
+
+  - type: textarea
+    id: contracts
+    attributes:
+      label: Does this touch anything sensitive?
+      description: |
+        Flag it if your change involves any of these — they need extra care (see AGENTS.md):
+        the `GpsStreamEvent` streaming contract, `OwnerSecrets` / `encryptSecrets` / `decryptSecrets`,
+        the `/api/*` request or response shapes, locale key parity, or the number of paid model calls per run.
+
+  - type: dropdown
+    id: guidance
+    attributes:
+      label: Do you want maintainer input before implementing?
+      options:
+        - "Yes — I would like to agree on the approach first"
+        - "No — the scope is clear, I plan to open a PR"
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
