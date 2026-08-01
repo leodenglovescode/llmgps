@@ -408,12 +408,13 @@ bubbles are excluded), to stop multiple long multi-model outputs from accumulati
    count and the round count.
 5. **Locale parity.** `zh.ts` is typed as `Locale`, so an omission is a build error — but the error
    message points at the object literal, not the missing key. Add keys to both files together.
-6. **Provider allow-lists exist in two places** with different contents:
-   `sanitizeModelSelection` in `src/lib/app-config.ts` accepts 12 provider ids, while the
-   same-named function in `src/lib/chat-history.ts` accepts 7. The narrower list silently drops
-   opinions from `kimi`, `qwen`, `mistral`, `zhipu` and `custom` when saving history. Relatedly,
-   `sanitizeGpsResponsePayload` accepts `mode` of `"gps"` or `"single"` but not `"debate"`, so
-   debate runs are not restored from history. Both are known bugs and good first contributions.
+6. **Validation logic is duplicated between `app-config.ts` and `chat-history.ts`.** Both define a
+   `sanitizeModelSelection`, and `chat-history.ts` separately decides which `mode` values are
+   acceptable. Nothing keeps the two files in agreement, so a change in one silently diverges from
+   the other — and because sanitizers drop what they don't recognize, divergence loses data rather
+   than raising an error. Two live instances of this are tracked as
+   [#3](https://github.com/leodenglovescode/llmgps/issues/3) and
+   [#2](https://github.com/leodenglovescode/llmgps/issues/2).
 7. **`runGpsWorkflow` vs `runGpsWorkflowStreaming`.** Two implementations of overlapping logic.
    Only the streaming one is wired up. Don't fix a bug in one and assume the other followed.
 8. **Server-only imports.** Pulling `server-state.ts` into a client path breaks the build in a

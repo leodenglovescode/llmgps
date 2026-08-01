@@ -242,8 +242,10 @@ Providers are data plus a request shape. `ProviderPreset.requestShape` is one of
    that is obviously synthetic.
 3. Add the endpoint to the `switch` in `getOpenAICompatibleBaseUrl()` in `src/lib/gps.ts`.
 4. Add the id to the provider allow-list in `sanitizeModelSelection()` in `src/lib/app-config.ts`
-   — **and** to the separate allow-list in `sanitizeModelSelection()` in `src/lib/chat-history.ts`,
-   or opinions from that provider will be dropped when a conversation is saved.
+   — **and**, while the two lists are still separate, to the one in `sanitizeModelSelection()` in
+   `src/lib/chat-history.ts`, or opinions from that provider will be dropped when a conversation is
+   saved. (Once [#3](https://github.com/leodenglovescode/llmgps/issues/3) unifies them, one edit
+   will do.)
 5. Check whether the model needs the `isReasonerModel()` exclusion (models matching `reasoner`,
    `r1` or `qwq` are sent without `temperature`).
 6. Confirm the streaming shape. `sendOpenAICompatibleMessageWithThinking` expects SSE `data:`
@@ -375,63 +377,49 @@ llmgps fans out to multiple paid APIs, so a careless change can multiply someone
 
 ## Potential contribution areas
 
-These are **candidates**, not commitments — the project has no formal roadmap. Each one is a real
-gap in the current implementation, described so you can judge whether it interests you. Opening an
-issue to discuss scope before a large change is encouraged.
+The project has no formal roadmap. Specific work is tracked in
+**[GitHub issues](https://github.com/leodenglovescode/llmgps/issues)** — that is the source of
+truth for *what needs doing*, while this document is the source of truth for *how to do it*. If an
+issue interests you, comment on it before starting so nobody duplicates effort.
 
-**Good first contributions**
+### Currently open
 
-- **Persisted debate runs are dropped.** `sanitizeGpsResponsePayload` in `src/lib/chat-history.ts`
-  accepts `mode === "gps" | "single"` but `GpsResponsePayload["mode"]` also includes `"debate"`,
-  so a debate run's `lastRun` fails sanitization and is not restored from history.
-- **Provider allow-list drift.** `sanitizeModelSelection` in `src/lib/chat-history.ts` accepts 7
-  provider ids while `src/lib/app-config.ts` accepts 12 (`kimi`, `qwen`, `mistral`, `zhipu` and
-  `custom` are missing). Opinions from those providers are silently dropped when saving history.
-  Consider deriving both from a single exported constant.
-- **Hard-coded English progress strings.** Progress messages in `src/lib/gps.ts` bypass the locale
-  system entirely.
-- **`.env.example` is incomplete.** `LLMGPS_LOG_DIR`, `NEXT_DEV_ALLOWED_ORIGINS` and
-  `LLMGPS_CONTAINERIZED` are read by the code but not documented there.
+Descriptions, current status and relevant files live in the issues themselves.
 
-**Reliability & testing**
+| Issue | Area | Difficulty |
+| --- | --- | --- |
+| [#2 Debate runs are dropped from saved conversation history](https://github.com/leodenglovescode/llmgps/issues/2) | Persistence | Good first issue |
+| [#3 Provider allow-lists have drifted](https://github.com/leodenglovescode/llmgps/issues/3) | Persistence | Good first issue |
+| [#4 Run web-search queries in parallel](https://github.com/leodenglovescode/llmgps/issues/4) | Retrieval | Good first issue |
+| [#5 Handle debate rounds where most responders fail](https://github.com/leodenglovescode/llmgps/issues/5) | Orchestration | Medium |
+| [#6 Blind model identities during consensus and debate](https://github.com/leodenglovescode/llmgps/issues/6) | Orchestration | Medium |
+| [#7 Structured claim-level consensus](https://github.com/leodenglovescode/llmgps/issues/7) | Orchestration | Hard — design discussion first |
+| [#8 Token and cost accounting per run](https://github.com/leodenglovescode/llmgps/issues/8) | Cost | Medium |
+| [#9 Evaluation harness for Single vs GPS vs Debate](https://github.com/leodenglovescode/llmgps/issues/9) | Evaluation | Hard |
+
+### Untracked gaps
+
+Real gaps with no issue filed yet. Open one (using the contributor task template) if you want to
+take any of these on.
 
 - **No test framework at all.** Picking one (Vitest fits Next.js well) and covering the pure
-  functions first — `sanitize*` in `app-config.ts`, `buildOpinionMessages`, `injectMemoriesIntoMessages`,
-  `buildSearchContextBlock`, the encrypt/decrypt round trip — would be high-value and needs no
-  network access.
-- **Debate rounds with heavy failure.** If most responders fail mid-debate, the round proceeds
-  with whatever survived — potentially a single model "debating" itself. Detecting this and
-  falling through to synthesis early would be more honest behaviour.
+  functions first — `sanitize*` in `app-config.ts`, `buildOpinionMessages`,
+  `injectMemoriesIntoMessages`, `buildSearchContextBlock`, the encrypt/decrypt round trip — would
+  be high-value and needs no network access.
+- **Hard-coded English progress strings.** Progress messages in `src/lib/gps.ts` bypass the locale
+  system entirely, so the Chinese UI shows English mid-run.
+- **`.env.example` is incomplete.** `LLMGPS_LOG_DIR`, `NEXT_DEV_ALLOWED_ORIGINS` and
+  `LLMGPS_CONTAINERIZED` are read by the code but not documented there.
 - **Provider health / status UX.** There is no way to check whether a configured key actually
   works short of running a query.
-
-**Orchestration & cost**
-
-- **Structured consensus output.** `checkConsensus` reduces everything to one `YES`/`NO` string
-  match. Claim-level agreement/disagreement would make debate rounds targeted instead of blanket.
-- **Blinded model identities.** Debate prompts and the consensus check include model labels, which
-  invites brand bias in the judge. Anonymizing/shuffling identities is a contained change in
-  `checkConsensus` and the debate prompt builder.
-- **Token and cost accounting.** Nothing currently counts tokens or estimates spend;
-  `estimateTokens` is a crude `length * 0.25` used only for the compression display.
-- **Cost-aware routing.** Automatically using cheap models for consensus/query-generation/memory
-  checks.
+- **Cost-aware routing.** Automatically using cheap models for consensus, query generation and
+  memory-relevance checks. Depends on #8.
 - **Prompt caching.** Fan-out sends a near-identical prompt to every responder and debate rounds
   resend the whole context; providers that support caching are not being asked to.
-- **Evaluation harness.** There is no way to compare Single vs GPS vs Debate on a fixed question
-  set, so the core premise of the project is currently unmeasured.
-
-**Retrieval**
-
-- **Sequential search calls.** `maybeInjectWebSearch` awaits each query in a `for` loop; up to 5
-  queries run one after another. `Promise.allSettled` would cut latency substantially.
-- **No result ranking or budget.** Results are concatenated in arrival order after URL dedup, with
-  no relevance ordering and no cap on total evidence size.
+- **No search result ranking or budget.** Results are concatenated in arrival order after URL
+  dedup, with no relevance ordering and no cap on total evidence size.
 - **Only two search providers.** Brave and Tavily are hard-coded as branches inside
   `fetchWebSearchResults`; the shape is close to being a small adapter interface.
-
-**Frontend**
-
 - **`llmgps-shell.tsx` is ~3.5k lines** and holds every piece of client state. Extracting settings,
   history and the chat surface into separate components would make the UI contributable. Do this
   incrementally, one region per PR.
