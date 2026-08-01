@@ -126,9 +126,12 @@ user question
 ## Features
 
 - **Three reasoning modes**: Single, GPS and Debate, switchable per message.
-- **12 provider integrations**: OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Kimi, Qwen,
-  Mistral, Zhipu, xAI, any OpenAI-compatible custom endpoint, and Ollama — behind four request
-  shapes (`openai-compatible`, `anthropic`, `gemini`, `ollama`).
+- **14 provider integrations**: OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Kimi, Qwen,
+  Mistral, Zhipu, xAI, any OpenAI-compatible custom endpoint, Ollama, plus **Claude Code and
+  Codex via your existing subscription** — behind five request shapes (`openai-compatible`,
+  `anthropic`, `gemini`, `ollama`, `agent-service`).
+- **Subscription providers, no API key**: use a Claude Pro/Max or ChatGPT Plus plan you already
+  pay for. See [Subscription providers](#subscription-providers-no-api-key).
 - **You choose the models**: model IDs are entered per provider in Settings rather than picked
   from a hard-coded list, so new model releases work without waiting for a llmgps update.
 - **Live streaming**: token-level output and reasoning/"thinking" traces stream from every
@@ -212,6 +215,50 @@ llmgps stores all sensitive configuration in an encrypted payload inside SQLite.
 
 This protects data at rest against someone reading the database file without the key. It is not a
 substitute for not exposing the app to the public internet.
+
+### Subscription providers (no API key)
+
+If you already pay for **Claude Pro/Max** or **ChatGPT Plus**, llmgps can use those plans as
+models — no API key, no per-token billing. It works by talking to the `claude` and `codex` CLIs
+you have already logged in with.
+
+Those CLIs are coding agents that can run shell commands, and llmgps puts untrusted text (web
+search results) into every prompt. So they do **not** run inside llmgps. They run in a separate
+container that holds no database, no API keys and no encryption key — Claude Code additionally runs
+with every tool denied (verified to actually block command execution); Codex has no equivalent
+lockdown and should be assumed able to act, contained only by the fact that the container has
+nothing in it worth acting on besides its own subscription tokens.
+[`agent-service/README.md`](agent-service/README.md) explains the threat model, why the two CLIs
+are not equally restricted, and how to verify the lockdown yourself.
+
+```bash
+# 1. Log in on the host, once
+claude          # complete login, then exit
+codex           # same
+
+# 2. Start both containers
+export LLMGPS_DATA_KEY=your-strong-secret
+export LLMGPS_AGENT_SECRET=$(openssl rand -hex 32)
+docker compose up -d
+```
+
+Then in Settings → Providers, enable **Claude Code** or **Codex**, set the service URL to
+`http://llmgps-agents:8080`, paste the same `LLMGPS_AGENT_SECRET`, and press **Test connection**.
+Add model ids (`sonnet`, `opus`, `haiku`, `gpt-5.6-terra`, …) like any other provider.
+
+**Worth knowing before you enable it:**
+
+- **Claude Code and Codex are not equally locked down.** Claude Code's tool lockdown was verified
+  to actually stop it from running commands. Codex's could not be made equally strong — it has no
+  single "remove all tools" switch — so treat it as able to run commands *inside its own
+  container*, and rely on that container holding nothing worth reaching. See
+  [`agent-service/README.md`](agent-service/README.md) for what was tested and why.
+- The agent container holds your subscription tokens in plaintext — that is what it is for. A
+  break-in there costs subscription access, but not your API keys, chat history or database.
+- Expect noticeably higher latency than a plain API call: each request starts a CLI process.
+  They are poor choices for the cheap meta-roles (consensus checks, query generation).
+- Check your plan's terms. These are interactive coding tools, and driving them from another
+  application may not be what your subscription is sold for.
 
 ### Ollama Support
 

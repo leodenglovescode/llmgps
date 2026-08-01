@@ -1,0 +1,17 @@
+{
+  "name": "llmgps-agent-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated bridge between llmgps and locally-installed subscription CLIs (Claude Code, Codex).",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-code": "^2.1.0",
+    "@openai/codex-sdk": "^0.124.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

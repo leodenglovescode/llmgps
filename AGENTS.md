@@ -54,7 +54,25 @@ Each of these is a real trap in this codebase, not general advice.
     per provider, max 5.
 11. **Graceful degradation is a feature.** Responder, search, compression and memory-relevance
     failures are non-fatal by design. Only zero surviving opinions aborts a run.
-12. **Never commit** `.llmgps-data.sqlite*`, `.llmgps-data.key`, `logs/`, or any real API key.
+12. **The agent service is a security boundary.** `agent-service/` runs the Claude Code and Codex
+    subprocesses in its own container precisely so a prompt injection cannot reach llmgps's
+    secrets. Never give it `/data`, `LLMGPS_DATA_KEY`, or provider API keys; never publish its
+    port to the host; never spawn those CLIs from llmgps itself.
+
+    **The two providers do not have equal tool lockdowns — do not treat them as equivalent.**
+    Claude Code's `--tools ""` is a real allowlist reset, verified with canary tests to block file
+    reads, Bash, and Agent-subagent access. Codex has no equivalent single switch: its
+    `sandboxMode: "read-only"` blocks writes, not command execution (`whoami` was verified to run
+    and return real output under it), and disabling its shell tool alone was verified insufficient
+    — it read a local file through its web-search tool's `file://` handling instead. What ships is
+    best-effort (shell + web-search off, network off, read-only sandbox), not a "no commands"
+    guarantee; Codex's real boundary is the container itself, not the tool lockdown.
+
+    When verifying either one, note that the model **confabulates tool use** — it will claim
+    success (or invent plausible-looking output) with no tools at all, in both directions. Test
+    with an unguessable canary and check the filesystem, never the model's reply. See
+    `agent-service/README.md`.
+13. **Never commit** `.llmgps-data.sqlite*`, `.llmgps-data.key`, `logs/`, or any real API key.
 
 ## Validation
 

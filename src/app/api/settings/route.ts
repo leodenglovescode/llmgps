@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import {
+  sanitizeAgentServiceConfig,
   sanitizeCustomEndpointConfig,
   sanitizeLanguage,
   sanitizeOllamaConfig,
@@ -9,6 +10,7 @@ import {
   sanitizeThinkingConfig,
   sanitizeUserMemoriesConfig,
   sanitizeWebSearchConfig,
+  type AgentServiceConfig,
   type CustomEndpointConfig,
   type Language,
   type OllamaConfig,
@@ -24,6 +26,7 @@ import { getAppStatus, saveOwnerSettings } from "@/lib/server-state";
 import type { ProviderId } from "@/lib/llm";
 
 type SettingsPayload = {
+  agentServiceConfig?: Partial<AgentServiceConfig>;
   apiKeys?: Partial<Record<ProviderId, string | null>>;
   customEndpointConfig?: Partial<CustomEndpointConfig>;
   language?: Language;
@@ -56,6 +59,9 @@ export async function POST(request: NextRequest) {
   try {
     const payload = (await request.json()) as SettingsPayload;
     await saveOwnerSettings({
+      agentServiceConfig: payload.agentServiceConfig
+        ? sanitizeAgentServiceConfig(payload.agentServiceConfig)
+        : undefined,
       apiKeys: payload.apiKeys,
       customEndpointConfig: payload.customEndpointConfig ? sanitizeCustomEndpointConfig(payload.customEndpointConfig) : undefined,
       language: payload.language !== undefined ? sanitizeLanguage(payload.language) : undefined,

@@ -10,7 +10,9 @@ export type ProviderId =
   | "zhipu"
   | "xai"
   | "custom"
-  | "ollama";
+  | "ollama"
+  | "claude-code"
+  | "codex";
 
 export type ChatRole = "user" | "assistant";
 
@@ -31,12 +33,17 @@ export type ModelOption = {
 export type ProviderPreset = {
   id: ProviderId;
   name: string;
-  authStrategy: "api-key" | "none";
+  /**
+   * "subscription" providers authenticate through a locally-installed CLI's existing login
+   * rather than a key llmgps stores. They are reached through the agent service, never spawned
+   * by llmgps itself — see agent-service/README.md for why.
+   */
+  authStrategy: "api-key" | "none" | "subscription";
   apiKeyLabel: string;
   apiKeyPlaceholder: string;
   docsUrl: string;
   description: string;
-  requestShape: "openai-compatible" | "anthropic" | "gemini" | "ollama";
+  requestShape: "openai-compatible" | "anthropic" | "gemini" | "ollama" | "agent-service";
   models: ModelOption[];
 };
 
@@ -416,6 +423,30 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
         speed: "Deep",
       },
     ],
+  },
+  {
+    id: "claude-code",
+    name: "Claude Code (subscription)",
+    authStrategy: "subscription",
+    apiKeyLabel: "",
+    apiKeyPlaceholder: "",
+    docsUrl: "https://code.claude.com/docs/en/quickstart",
+    description:
+      "Claude through your Claude Pro/Max subscription, via the local Claude Code CLI. Requires the agent service.",
+    requestShape: "agent-service",
+    models: [],
+  },
+  {
+    id: "codex",
+    name: "Codex (subscription)",
+    authStrategy: "subscription",
+    apiKeyLabel: "",
+    apiKeyPlaceholder: "",
+    docsUrl: "https://developers.openai.com/codex/cli",
+    description:
+      "OpenAI models through your ChatGPT subscription, via the local Codex CLI. Requires the agent service.",
+    requestShape: "agent-service",
+    models: [],
   },
 ];
 

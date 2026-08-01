@@ -1,0 +1,76 @@
+# llmgps with subscription providers (Claude Code + Codex).
+#
+# If you only use API-key providers you do not need this file — plain `docker run` is enough,
+# see README.md.
+#
+# The two services are deliberately unequal. `llmgps` holds the database, every provider API key
+# and the encryption key. `llmgps-agents` holds subscription credentials and nothing else, runs
+# read-only with no capabilities, and publishes no port — only llmgps can reach it. That
+# separation is the point: llmgps's database is encrypted, but the app must be able to decrypt its
+# own data, so the key is always reachable from inside. Isolation is what keeps a coding agent
+# away from the secrets, not encryption.
+#
+# Required in your environment or a .env file next to this file:
+#   LLMGPS_DATA_KEY      strong secret, encrypts the llmgps database
+#   LLMGPS_AGENT_SECRET  strong secret, authenticates llmgps -> agent service
+#                        generate with: openssl rand -hex 32
+
+services:
+  llmgps:
+    build: .
+    image: ghcr.io/leodenglovescode/llmgps:main
+    container_name: llmgps
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      LLMGPS_DATA_KEY: ${LLMGPS_DATA_KEY:?set LLMGPS_DATA_KEY}
+    volumes:
+      - llmgps-data:/data
+    networks:
+      - llmgps-internal
+    depends_on:
+      - llmgps-agents
+
+  llmgps-agents:
+    build: ./agent-service
+    container_name: llmgps-agents
+    restart: unless-stopped
+
+    # No `ports:` on purpose. Publishing one would let anything that can reach the host use your
+    # Claude and ChatGPT subscriptions. Only llmgps talks to this, over the internal network.
+
+    environment:
+      LLMGPS_AGENT_SECRET: ${LLMGPS_AGENT_SECRET:?set LLMGPS_AGENT_SECRET}
+
+    volumes:
+      # Subscription credentials. Read-write is required: OAuth tokens carry an expiry and the
+      # CLIs rewrite them in place on refresh.
+      #
+      # Claude Code needs BOTH of these. ~/.claude.json lives outside the ~/.claude directory, and
+      # without it Claude Code treats the session as a fresh install and asks you to log in again.
+      - ${HOME}/.claude:/home/node/.claude
+      - ${HOME}/.claude.json:/home/node/.claude.json
+      - ${HOME}/.codex:/home/node/.codex
+
+    # Deliberately absent: the llmgps-data volume, LLMGPS_DATA_KEY, and every provider API key.
+    # If you find yourself adding any of them here, the isolation is gone.
+
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+      - /home/node/.cache:size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    networks:
+      - llmgps-internal
+
+networks:
+  llmgps-internal:
+    driver: bridge
+
+volumes:
+  llmgps-data:

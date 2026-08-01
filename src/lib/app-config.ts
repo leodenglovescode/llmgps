@@ -49,6 +49,40 @@ export const defaultWebSearchConfig: WebSearchConfig = {
   maxResults: 5,
 };
 
+/**
+ * Connection to the agent service, which brokers the subscription-CLI providers
+ * (`claude-code`, `codex`). llmgps never spawns those CLIs itself — it makes an HTTP call to a
+ * separate, deliberately secret-free container. See agent-service/README.md.
+ *
+ * `sharedSecret` is a credential: it must never be returned to the client. `AppStatusPayload`
+ * carries `hasSharedSecret` instead, the same way provider API keys are handled.
+ */
+export type AgentServiceConfig = {
+  enabled: boolean;
+  baseUrl: string;
+  sharedSecret: string;
+};
+
+export const defaultAgentServiceConfig: AgentServiceConfig = {
+  enabled: false,
+  baseUrl: "http://llmgps-agents:8080",
+  sharedSecret: "",
+};
+
+export function sanitizeAgentServiceConfig(
+  input?: Partial<AgentServiceConfig> | null,
+): AgentServiceConfig {
+  if (!input) return { ...defaultAgentServiceConfig };
+
+  const baseUrl = typeof input.baseUrl === "string" ? input.baseUrl.trim().replace(/\/$/, "") : "";
+
+  return {
+    enabled: Boolean(input.enabled),
+    baseUrl: baseUrl || defaultAgentServiceConfig.baseUrl,
+    sharedSecret: typeof input.sharedSecret === "string" ? input.sharedSecret.trim() : "",
+  };
+}
+
 export type CustomEndpointConfig = {
   baseUrl: string;
 };
@@ -183,7 +217,18 @@ export function sanitizeThinkingConfig(input?: Partial<ThinkingConfig> | null): 
   };
 }
 
+/**
+ * Client-visible view of {@link AgentServiceConfig}. The shared secret is replaced by a boolean
+ * so the credential never leaves the server.
+ */
+export type AgentServiceStatus = {
+  enabled: boolean;
+  baseUrl: string;
+  hasSharedSecret: boolean;
+};
+
 export type AppStatusPayload = {
+  agentServiceConfig: AgentServiceStatus;
   authenticated: boolean;
   configuredProviders: ProviderId[];
   customEndpointConfig: CustomEndpointConfig;
@@ -226,7 +271,9 @@ function sanitizeModelSelection(input: unknown): ModelSelection | null {
     providerId !== "zhipu" &&
     providerId !== "xai" &&
     providerId !== "custom" &&
-    providerId !== "ollama"
+    providerId !== "ollama" &&
+    providerId !== "claude-code" &&
+    providerId !== "codex"
   ) {
     return null;
   }

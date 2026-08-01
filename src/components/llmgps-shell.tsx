@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import {
+  defaultAgentServiceConfig,
   defaultCompressionConfig,
   defaultCustomEndpointConfig,
   defaultOllamaConfig,
@@ -13,6 +14,8 @@ import {
   defaultThinkingConfig,
   defaultUserMemoriesConfig,
   defaultWebSearchConfig,
+  type AgentServiceConfig,
+  type AgentServiceStatus,
   type AppStatusPayload,
   type CompressionConfig,
   type CustomEndpointConfig,
@@ -91,6 +94,7 @@ const sidebarItems: SidebarItem[] = [
 const initialMessages: UiMessage[] = [];
 
 const initialStatus: AppStatusPayload = {
+  agentServiceConfig: { enabled: false, baseUrl: defaultAgentServiceConfig.baseUrl, hasSharedSecret: false },
   authenticated: false,
   configuredProviders: [],
   customEndpointConfig: defaultCustomEndpointConfig,
@@ -131,6 +135,8 @@ function makeEmptyApiKeyDrafts(): Record<ProviderId, string> {
     xai: "",
     zhipu: "",
     custom: "",
+    "claude-code": "",
+    codex: "",
   };
 }
 
@@ -148,6 +154,8 @@ function makeEmptyCustomDrafts(): Record<ProviderId, string> {
     xai: "",
     zhipu: "",
     custom: "",
+    "claude-code": "",
+    codex: "",
   };
 }
 
@@ -280,6 +288,15 @@ export function LlmgpsShell() {
   const [proxyConfig, setProxyConfig] = useState<ProxyConfig>(defaultProxyConfig);
   const [webSearchConfig, setWebSearchConfig] = useState<WebSearchConfig>(defaultWebSearchConfig);
   const [customEndpointConfig, setCustomEndpointConfig] = useState<CustomEndpointConfig>(defaultCustomEndpointConfig);
+  const [agentServiceStatus, setAgentServiceStatus] = useState<AgentServiceStatus>({
+    enabled: false,
+    baseUrl: defaultAgentServiceConfig.baseUrl,
+    hasSharedSecret: false,
+  });
+  // Kept separate from agentServiceStatus: the server never sends the stored secret back, so an
+  // empty draft means "leave the saved one alone".
+  const [agentSecretDraft, setAgentSecretDraft] = useState("");
+  const [agentHealth, setAgentHealth] = useState<string | null>(null);
   const [userMemoriesConfig, setUserMemoriesConfig] = useState<UserMemoriesConfig>(defaultUserMemoriesConfig);
   const [memoryDraft, setMemoryDraft] = useState("");
   const [debateMode, setDebateMode] = useState<boolean>(false);
@@ -354,6 +371,11 @@ export function LlmgpsShell() {
     setProxyConfig(nextStatus.authenticated ? nextStatus.proxyConfig : { ...defaultProxyConfig });
     setWebSearchConfig(nextStatus.authenticated ? nextStatus.webSearchConfig : { ...defaultWebSearchConfig });
     setCustomEndpointConfig(nextStatus.authenticated ? nextStatus.customEndpointConfig : { ...defaultCustomEndpointConfig });
+    setAgentServiceStatus(
+      nextStatus.authenticated
+        ? nextStatus.agentServiceConfig
+        : { enabled: false, baseUrl: defaultAgentServiceConfig.baseUrl, hasSharedSecret: false },
+    );
     setUserMemoriesConfig(nextStatus.authenticated ? nextStatus.userMemories : { ...defaultUserMemoriesConfig });
     setThinkingConfig(nextStatus.authenticated ? nextStatus.thinkingConfig ?? { ...defaultThinkingConfig } : { ...defaultThinkingConfig });
     if (nextStatus.authenticated && nextStatus.webSearchConfig.apiKey?.trim()) {
@@ -430,6 +452,7 @@ export function LlmgpsShell() {
   }
 
   async function saveSettings(payload: {
+    agentServiceConfig?: AgentServiceConfig;
     apiKeys?: Partial<Record<ProviderId, string | null>>;
     customEndpointConfig?: CustomEndpointConfig;
     language?: Language;
@@ -929,6 +952,8 @@ export function LlmgpsShell() {
   setOllamaConfig({ ...defaultOllamaConfig });
     setProxyConfig({ ...defaultProxyConfig });
     setWebSearchConfig({ ...defaultWebSearchConfig });
+    setAgentSecretDraft("");
+    setAgentHealth(null);
 
     try {
       await refreshAppStatus();
@@ -1120,6 +1145,66 @@ export function LlmgpsShell() {
     } catch (requestError) {
       setError(
         requestError instanceof Error ? requestError.message : "Unable to save endpoint settings.",
+      );
+    } finally {
+      setSettingsBusy(null);
+    }
+  }
+
+  async function saveAgentServiceSettings() {
+    setSettingsBusy("agent-service");
+    setSettingsNotice(null);
+    setAgentHealth(null);
+    setError(null);
+
+    try {
+      await saveSettings({
+        agentServiceConfig: {
+          enabled: agentServiceStatus.enabled,
+          baseUrl: agentServiceStatus.baseUrl,
+          // Blank keeps whatever is already stored; the server treats it that way too.
+          sharedSecret: agentSecretDraft.trim(),
+        },
+      });
+      setAgentSecretDraft("");
+      setSettingsNotice(t.settings.agentServiceSaved);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error ? requestError.message : "Unable to save agent service settings.",
+      );
+    } finally {
+      setSettingsBusy(null);
+    }
+  }
+
+  async function testAgentService() {
+    setSettingsBusy("agent-service-test");
+    setAgentHealth(null);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/agent-service/health", { cache: "no-store" });
+      const data = (await response.json()) as {
+        error?: string;
+        providers?: Record<string, { available?: boolean; sdk?: boolean }>;
+      };
+
+      if (!response.ok) {
+        throw new Error(data.error || `HTTP ${response.status}`);
+      }
+
+      const available = Object.entries(data.providers ?? {})
+        .filter(([, info]) => info.available)
+        .map(([id]) => id);
+
+      setAgentHealth(
+        available.length > 0
+          ? t.settings.agentServiceReachable(available.join(", "))
+          : t.settings.agentServiceNoClis,
+      );
+    } catch (requestError) {
+      setAgentHealth(
+        requestError instanceof Error ? requestError.message : "Could not reach the agent service.",
       );
     } finally {
       setSettingsBusy(null);
@@ -3066,6 +3151,8 @@ export function LlmgpsShell() {
                   );
                   const hasStoredKey = provider.authStrategy === "api-key" && configuredProviders.has(provider.id);
                   const hasOllamaEnabled = provider.id === "ollama" && ollamaConfig.enabled;
+                  const isSubscription = provider.authStrategy === "subscription";
+                  const agentReady = isSubscription && configuredProviders.has(provider.id);
                   const providerDisplayName = (t.providers as Record<string, string>)[provider.id] || provider.name;
 
                   return (
@@ -3081,9 +3168,13 @@ export function LlmgpsShell() {
                               ? hasOllamaEnabled
                                 ? t.settings.ollamaEnabled
                                 : t.settings.ollamaDisabled
-                              : hasStoredKey
-                                ? t.settings.apiKeyStored
-                                : t.settings.noApiKey}
+                              : isSubscription
+                                ? agentReady
+                                  ? t.settings.agentServiceReady
+                                  : t.settings.agentServiceNotReady
+                                : hasStoredKey
+                                  ? t.settings.apiKeyStored
+                                  : t.settings.noApiKey}
                           </div>
                         </div>
                         {provider.docsUrl ? (
@@ -3121,6 +3212,87 @@ export function LlmgpsShell() {
                             >
                               {settingsBusy === "custom-endpoint" ? t.settings.savingEndpoint : t.settings.saveEndpoint}
                             </button>
+                          </div>
+                        ) : null}
+
+                        {isSubscription ? (
+                          <div className="mb-4 flex flex-col gap-3">
+                            <p className="text-xs leading-relaxed text-[var(--muted)]">
+                              {t.settings.agentServiceHint}
+                            </p>
+                            <label className="flex items-center gap-3 text-sm">
+                              <input
+                                type="checkbox"
+                                checked={agentServiceStatus.enabled}
+                                onChange={(event) =>
+                                  setAgentServiceStatus((current) => ({
+                                    ...current,
+                                    enabled: event.target.checked,
+                                  }))
+                                }
+                                className="h-4 w-4"
+                              />
+                              {t.settings.agentServiceEnable}
+                            </label>
+                            <div>
+                              <label className="mb-1.5 block text-xs text-[var(--muted)]">
+                                {t.settings.agentServiceUrl}
+                              </label>
+                              <input
+                                type="text"
+                                autoComplete="off"
+                                spellCheck={false}
+                                placeholder={defaultAgentServiceConfig.baseUrl}
+                                value={agentServiceStatus.baseUrl}
+                                onChange={(event) =>
+                                  setAgentServiceStatus((current) => ({
+                                    ...current,
+                                    baseUrl: event.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-color)] px-4 py-2.5 text-sm outline-none transition-colors focus:border-[var(--muted)]"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1.5 block text-xs text-[var(--muted)]">
+                                {t.settings.agentServiceSecret}
+                              </label>
+                              <input
+                                type="password"
+                                autoComplete="off"
+                                placeholder={
+                                  agentServiceStatus.hasSharedSecret
+                                    ? t.settings.apiKeyStoredPlaceholder
+                                    : t.settings.agentServiceSecretPlaceholder
+                                }
+                                value={agentSecretDraft}
+                                onChange={(event) => setAgentSecretDraft(event.target.value)}
+                                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-color)] px-4 py-2.5 text-sm outline-none transition-colors focus:border-[var(--muted)]"
+                              />
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void saveAgentServiceSettings()}
+                                disabled={settingsBusy !== null && settingsBusy !== "agent-service"}
+                                className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                              >
+                                {settingsBusy === "agent-service" ? t.settings.saving : t.settings.agentServiceSave}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void testAgentService()}
+                                disabled={settingsBusy !== null && settingsBusy !== "agent-service-test"}
+                                className="rounded-xl border border-[var(--border)] px-4 py-2 text-sm transition-colors hover:border-[var(--muted)] disabled:opacity-50"
+                              >
+                                {settingsBusy === "agent-service-test"
+                                  ? t.settings.agentServiceTesting
+                                  : t.settings.agentServiceTest}
+                              </button>
+                            </div>
+                            {agentHealth ? (
+                              <p className="text-xs text-[var(--muted)]">{agentHealth}</p>
+                            ) : null}
                           </div>
                         ) : null}
 

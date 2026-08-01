@@ -6,7 +6,7 @@ import {
   GPS_SYNTHESIS_PROMPT,
   getProvider,
 } from "@/lib/llm";
-import { defaultThinkingConfig, type CompressionConfig, type ThinkingConfig, type WebSearchConfig } from "@/lib/app-config";
+import { defaultThinkingConfig, type AgentServiceConfig, type CompressionConfig, type ThinkingConfig, type WebSearchConfig } from "@/lib/app-config";
 import { logError } from "@/lib/logger";
 
 import { HttpsProxyAgent } from "https-proxy-agent";
@@ -45,6 +45,7 @@ export type ClientGpsRequestPayload = {
 };
 
 export type GpsExecutionPayload = ClientGpsRequestPayload & {
+  agentServiceConfig?: AgentServiceConfig;
   apiKeys: ApiKeyMap;
   customEndpointBaseUrl?: string;
   ollamaBaseUrl?: string;
@@ -254,6 +255,7 @@ async function generateSearchQueries(
   ollamaBaseUrl?: string,
   proxyUrl?: string,
   customEndpointBaseUrl?: string,
+  agentServiceConfig?: AgentServiceConfig,
 ): Promise<string[]> {
   try {
     const apiKey = getRequiredProviderSecret(searchQueryModel, apiKeys);
@@ -264,6 +266,7 @@ async function generateSearchQueries(
       ollamaBaseUrl,
       proxyUrl,
       customEndpointBaseUrl,
+      agentServiceConfig,
     );
     const jsonMatch = response.match(/\[[\s\S]*?\]/);
     if (jsonMatch) {
@@ -290,6 +293,7 @@ async function maybeInjectWebSearch(
   apiKeys?: ApiKeyMap,
   ollamaBaseUrl?: string,
   customEndpointBaseUrl?: string,
+  agentServiceConfig?: AgentServiceConfig,
 ): Promise<{ messages: ChatMessage[]; searched: boolean; results: WebSearchResult[]; queries: string[] }> {
   if (!config?.enabled || !config.apiKey?.trim()) {
     return { messages, searched: false, results: [], queries: [] };
@@ -310,6 +314,7 @@ async function maybeInjectWebSearch(
           ollamaBaseUrl,
           proxyUrl,
           customEndpointBaseUrl,
+          agentServiceConfig,
         )
       : [lastUserMessage.content.slice(0, 200)];
 
@@ -402,7 +407,9 @@ function getOpenAICompatibleBaseUrl(providerId: ModelSelection["providerId"], cu
 }
 
 function getRequiredProviderSecret(model: ModelSelection, apiKeys: ApiKeyMap) {
-  if (model.providerId === "ollama") {
+  // Ollama and the subscription providers hold no llmgps-stored key: Ollama needs none, and the
+  // subscription CLIs authenticate from their own login inside the agent service.
+  if (model.providerId === "ollama" || model.providerId === "claude-code" || model.providerId === "codex") {
     return null;
   }
 
@@ -678,6 +685,7 @@ async function sendModelMessage(
   ollamaBaseUrl?: string,
   proxyUrl?: string,
   customEndpointBaseUrl?: string,
+  agentServiceConfig?: AgentServiceConfig,
 ) {
   const provider = getProvider(model.providerId);
 
@@ -694,6 +702,8 @@ async function sendModelMessage(
       return sendGeminiMessage(model, apiKey || "", messages, proxyUrl);
     case "ollama":
       return sendOllamaMessage(model, messages, ollamaBaseUrl, proxyUrl);
+    case "agent-service":
+      return (await sendAgentServiceMessage(model, messages, agentServiceConfig)).content;
     default:
       throw new GpsError(`Unsupported request shape for ${provider.name}.`, 500);
   }
@@ -1024,6 +1034,7 @@ async function sendModelMessageWithThinking(
   customEndpointBaseUrl?: string,
   onThinkingDelta?: (delta: string) => void,
   onContentDelta?: (delta: string) => void,
+  agentServiceConfig?: AgentServiceConfig,
 ): Promise<ThinkingResult> {
   const provider = getProvider(model.providerId);
   if (!provider) throw new GpsError(`Unknown provider: ${model.providerId}.`, 400);
@@ -1039,9 +1050,112 @@ async function sendModelMessageWithThinking(
       return sendGeminiMessageWithThinking(model, apiKey || "", messages, onThinkingDelta, onContentDelta, proxyUrl);
     case "ollama":
       return sendOllamaMessageWithThinking(model, messages, onThinkingDelta, onContentDelta, ollamaBaseUrl, proxyUrl);
+    case "agent-service":
+      return sendAgentServiceMessage(model, messages, agentServiceConfig, onThinkingDelta, onContentDelta);
     default:
       throw new GpsError(`Unsupported request shape for ${provider.name}.`, 500);
   }
+}
+
+/**
+ * Subscription providers (`claude-code`, `codex`) are reached through the agent service — a
+ * separate container that owns the CLI subprocesses. llmgps never spawns a process itself, so
+ * from here it is an ordinary streaming HTTP call.
+ *
+ * The service returns NDJSON using the same event names llmgps uses internally, so this is a
+ * thin translation. See agent-service/README.md for the isolation rationale.
+ */
+async function sendAgentServiceMessage(
+  model: ModelSelection,
+  messages: ChatMessage[],
+  config: AgentServiceConfig | undefined,
+  onThinkingDelta?: (delta: string) => void,
+  onContentDelta?: (delta: string) => void,
+): Promise<ThinkingResult> {
+  if (!config?.enabled) {
+    throw new GpsError("The agent service is not enabled in Settings.", 400);
+  }
+  if (!config.baseUrl.trim() || !config.sharedSecret.trim()) {
+    throw new GpsError("The agent service needs a URL and shared secret in Settings.", 400);
+  }
+
+  // The CLIs take a single prompt, so the conversation is flattened. The last user turn keeps
+  // its role marker off so the model sees it as the live question rather than transcript.
+  const transcript = messages
+    .map((message) => (message.role === "user" ? `User: ${message.content}` : `Assistant: ${message.content}`))
+    .join("\n\n");
+
+  let response: Response;
+  try {
+    response = await fetch(`${config.baseUrl.replace(/\/$/, "")}/run`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.sharedSecret}`,
+      },
+      body: JSON.stringify({
+        provider: model.providerId,
+        model: model.modelId,
+        prompt: transcript,
+      }),
+      signal: AbortSignal.timeout(PROVIDER_REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw normalizeProviderError(error);
+  }
+
+  if (!response.ok) {
+    throw new GpsError(await parseError(response), response.status);
+  }
+  if (!response.body) {
+    throw new GpsError("The agent service returned no response body.", 502);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let content = "";
+  let thinking = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+
+    for (const line of lines) {
+      if (!line.trim()) continue;
+
+      let event: { type?: string; delta?: string; content?: string; thinking?: string; error?: string };
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue;
+      }
+
+      if (event.type === "content" && event.delta) {
+        content += event.delta;
+        onContentDelta?.(event.delta);
+      } else if (event.type === "thinking" && event.delta) {
+        thinking += event.delta;
+        onThinkingDelta?.(event.delta);
+      } else if (event.type === "done") {
+        // The terminal event carries the authoritative text regardless of what streamed.
+        if (typeof event.content === "string" && event.content.trim()) content = event.content;
+        if (typeof event.thinking === "string" && event.thinking.trim()) thinking = event.thinking;
+      } else if (event.type === "error") {
+        throw new GpsError(event.error || "The agent service reported a failure.", 502);
+      }
+    }
+  }
+
+  if (!content.trim()) {
+    throw new GpsError("The agent service returned an empty response.", 502);
+  }
+
+  return { content: content.trim(), thinking: thinking.trim() };
 }
 
 function createFanOutQueue<T>() {
@@ -1074,6 +1188,7 @@ async function checkConsensus(
   ollamaBaseUrl: string | undefined,
   proxyUrl: string | undefined,
   customEndpointBaseUrl?: string,
+  agentServiceConfig?: AgentServiceConfig,
 ): Promise<boolean> {
   const opinionsBlock = opinions
     .map((o) => `[${o.label || o.modelId}]:\n${o.content}`)
@@ -1086,6 +1201,7 @@ async function checkConsensus(
     ollamaBaseUrl,
     proxyUrl,
     customEndpointBaseUrl,
+    agentServiceConfig,
   );
 
   return result.trim().toUpperCase().startsWith("YES");
@@ -1099,6 +1215,7 @@ async function checkMemoryRelevance(
   ollamaBaseUrl?: string,
   proxyUrl?: string,
   customEndpointBaseUrl?: string,
+  agentServiceConfig?: AgentServiceConfig,
 ): Promise<boolean> {
   try {
     const apiKey = apiKeys[synthesizerModel.providerId] ?? null;
@@ -1114,6 +1231,7 @@ async function checkMemoryRelevance(
       ollamaBaseUrl,
       proxyUrl,
       customEndpointBaseUrl,
+      agentServiceConfig,
     );
     return !result.trim().toUpperCase().startsWith("NO");
   } catch {
@@ -1231,6 +1349,7 @@ export async function runGpsWorkflow(
       payload.ollamaBaseUrl,
       proxyFor(payload.synthesizerModel),
       payload.customEndpointBaseUrl,
+      payload.agentServiceConfig,
     );
   }
 
@@ -1246,6 +1365,7 @@ export async function runGpsWorkflow(
     payload.apiKeys,
     payload.ollamaBaseUrl,
     payload.customEndpointBaseUrl,
+    payload.agentServiceConfig,
   );
 
   const primaryModel = payload.responderModels[0];
@@ -1259,6 +1379,7 @@ export async function runGpsWorkflow(
       payload.ollamaBaseUrl,
       proxyFor(primaryModel),
       payload.customEndpointBaseUrl,
+      payload.agentServiceConfig,
     );
 
     return {
@@ -1281,6 +1402,7 @@ export async function runGpsWorkflow(
         payload.ollamaBaseUrl,
         proxyFor(model),
         payload.customEndpointBaseUrl,
+        payload.agentServiceConfig,
       );
 
       return {
@@ -1333,6 +1455,7 @@ export async function runGpsWorkflow(
     payload.ollamaBaseUrl,
     proxyFor(synthesizerModel),
     payload.customEndpointBaseUrl,
+    payload.agentServiceConfig,
   );
 
   return {
@@ -1387,6 +1510,7 @@ export async function* runGpsWorkflowStreaming(
       payload.ollamaBaseUrl,
       proxyFor(payload.synthesizerModel),
       payload.customEndpointBaseUrl,
+      payload.agentServiceConfig,
     );
   }
 
@@ -1422,6 +1546,7 @@ export async function* runGpsWorkflowStreaming(
     payload.apiKeys,
     payload.ollamaBaseUrl,
     payload.customEndpointBaseUrl,
+    payload.agentServiceConfig,
   );
 
   if (searched) {
@@ -1450,6 +1575,7 @@ export async function* runGpsWorkflowStreaming(
         payload.ollamaBaseUrl,
         proxyFor(primaryModel),
         payload.customEndpointBaseUrl,
+        payload.agentServiceConfig,
       );
     } catch (singleModelError) {
       const normalized = normalizeProviderError(singleModelError);
@@ -1494,6 +1620,7 @@ export async function* runGpsWorkflowStreaming(
             payload.ollamaBaseUrl, proxyFor(model), payload.customEndpointBaseUrl,
             (delta) => queue.push({ kind: 'thinking', model: label, delta }),
             (delta) => queue.push({ kind: 'content', model: label, delta }),
+            payload.agentServiceConfig,
           );
           queue.push({ kind: 'done', index, content: result.content, thinking: result.thinking });
         } catch (err) {
@@ -1557,6 +1684,7 @@ export async function* runGpsWorkflowStreaming(
           payload.ollamaBaseUrl,
           proxyFor(synthesizerModel),
           payload.customEndpointBaseUrl,
+          payload.agentServiceConfig,
         );
       } catch {
         // If the check itself fails, conservatively assume no consensus
@@ -1582,6 +1710,7 @@ export async function* runGpsWorkflowStreaming(
             payload.apiKeys,
             payload.ollamaBaseUrl,
             payload.customEndpointBaseUrl,
+            payload.agentServiceConfig,
           );
           if (refreshedResults.length > 0) {
             currentEnrichedMessages = refreshedMessages;
@@ -1620,6 +1749,7 @@ export async function* runGpsWorkflowStreaming(
                 payload.ollamaBaseUrl, proxyFor(model), payload.customEndpointBaseUrl,
                 (delta) => queue.push({ kind: 'thinking', model: label, delta }),
                 (delta) => queue.push({ kind: 'content', model: label, delta }),
+                payload.agentServiceConfig,
               );
               queue.push({ kind: 'done', index, content: result.content, thinking: result.thinking });
             } catch (err) {
@@ -1678,6 +1808,7 @@ export async function* runGpsWorkflowStreaming(
         payload.ollamaBaseUrl,
         proxyFor(compressionModel),
         payload.customEndpointBaseUrl,
+        payload.agentServiceConfig,
       );
       const originalEstimate = estimateTokens(
         finalOpinions.map((o) => o.content).join(" ") +
@@ -1722,6 +1853,7 @@ export async function* runGpsWorkflowStreaming(
       payload.ollamaBaseUrl,
       proxyFor(synthesizerModel),
       payload.customEndpointBaseUrl,
+      payload.agentServiceConfig,
     );
   } catch (synthError) {
     const normalized = normalizeProviderError(synthError);
@@ -1751,6 +1883,7 @@ export type SynthesisRetryPayload = {
 };
 
 export type SynthesisRetryExecutionPayload = SynthesisRetryPayload & {
+  agentServiceConfig?: AgentServiceConfig;
   apiKeys: ApiKeyMap;
   customEndpointBaseUrl?: string;
   ollamaBaseUrl?: string;
@@ -1781,5 +1914,6 @@ export async function runSynthesisOnly(
     payload.ollamaBaseUrl,
     synthProxy,
     payload.customEndpointBaseUrl,
+    payload.agentServiceConfig,
   );
 }

@@ -79,6 +79,7 @@ API keys are deliberately excluded — the client only learns `configuredProvide
 | `src/lib/server-auth.ts` | Cookie → username resolution. |
 | `src/lib/logger.ts` | Daily-rotated file logging under `LLMGPS_LOG_DIR`, 1-day retention. |
 | `src/lib/locales/{en,zh,index}.ts` | i18n; `en.ts` defines the `Locale` type. |
+| `agent-service/server.mjs` | Separate Node service (its own container) that owns the Claude Code and Codex subprocesses for the subscription providers. Not part of the Next.js app and shares no code with it. |
 | `src/app/api/gps/route.ts` | Main streaming endpoint. |
 | `src/app/api/gps/synthesize/route.ts` | Synthesis retry endpoint. |
 | `src/app/api/settings/route.ts` | Settings read/write. |
@@ -86,6 +87,7 @@ API keys are deliberately excluded — the client only learns `configuredProvide
 | `src/app/api/conversations/**` | History list/read/write/delete. |
 | `src/app/api/auth/**` | `setup`, `login`, `logout`, `onboarding`. |
 | `src/app/api/ollama/tags/route.ts` | Local model discovery proxy. |
+| `src/app/api/agent-service/health/route.ts` | Proxies the agent service's `/health` probe so Settings can test the connection without the shared secret reaching the client. |
 | `src/components/llmgps-shell.tsx` | The entire client application. |
 | `src/types/node-sqlite.d.ts` | Minimal ambient declaration for the built-in `node:sqlite` module. |
 
@@ -237,8 +239,10 @@ reads it with `response.body.getReader()` and splits on newlines.
 `thinking` and `outputPreview` are **deltas**; `opinion` and `result` are complete. Deltas from
 different models interleave, which is why every delta event carries a model label.
 
-Streaming granularity differs by provider: OpenAI-compatible (SSE), Anthropic (SSE) and Ollama
-(NDJSON) stream incrementally; **Gemini is buffered** — `sendGeminiMessageWithThinking` calls the
+Streaming granularity differs by provider: OpenAI-compatible (SSE), Anthropic (SSE), Ollama
+(NDJSON) and Claude Code (via the agent service) stream incrementally; **Gemini and Codex are
+buffered** — Codex emits item-level rather than token-level events, so its text arrives in
+chunks; and Gemini — `sendGeminiMessageWithThinking` calls the
 non-streaming `generateContent` endpoint and emits the whole thinking/content in one delta at the
 end. That is a known asymmetry, not a bug in the caller.
 
@@ -300,7 +304,9 @@ comparison. The session cookie is `payload.HMAC-SHA256(payload, sessionSecret)` 
 
 ---
 
-## 9. Ollama / local-model path
+## 9. Local and self-hosted model paths
+
+### Ollama
 
 - Enabled per-deployment via `OllamaConfig { enabled, baseUrl, bypassProxy }`. When enabled,
   `"ollama"` is appended to `configuredProviders`, which is what makes it selectable.
@@ -317,6 +323,27 @@ comparison. The session cookie is `payload.HMAC-SHA256(payload, sessionSecret)` 
   the settings UI can list installed models. Note this route uses plain `fetch`, not `proxyFetch`.
 - Streaming is NDJSON from `{baseUrl}/api/chat`, with `message.thinking` mapped to thinking deltas
   and `message.content` to content deltas.
+
+### Subscription CLIs (`claude-code`, `codex`)
+
+- Request shape `agent-service`. **llmgps never spawns a process.** It POSTs to
+  `{baseUrl}/run` with a bearer token and reads an NDJSON stream back — structurally the same as
+  the Ollama reader. All subprocess handling lives in `agent-service/server.mjs`.
+- `getRequiredProviderSecret()` returns `null` for both, like Ollama: the CLIs authenticate from
+  their own login inside the agent container, and llmgps stores no key for them.
+- They count as configured only when `agentServiceConfig` is enabled *and* has both a base URL and
+  a shared secret (`getAgentServiceProviders` in `server-state.ts`).
+- The shared secret never reaches the client. `AppStatusPayload` carries `hasSharedSecret: boolean`
+  instead, and a blank secret on save means "keep the stored one".
+- The agent container is a **security boundary**, not a packaging convenience. It holds
+  subscription credentials and deliberately holds no database, no API keys and no
+  `LLMGPS_DATA_KEY`. See `agent-service/README.md`.
+- **The two providers' tool lockdowns are not equally strong.** Claude Code's `--tools ""` is a
+  verified, real "no commands" guarantee. Codex has no equivalent — its `sandboxMode: "read-only"`
+  blocks writes but was verified to still let commands *run* (`whoami` executed and returned real
+  output), and disabling its shell tool alone was bypassed via its web-search tool's `file://` URL
+  handling. For Codex, the container is the actual boundary, not the CLI flags. Full detail and the
+  canary-test evidence: `agent-service/README.md`.
 
 ---
 
@@ -419,5 +446,25 @@ bubbles are excluded), to stop multiple long multi-model outputs from accumulati
    Only the streaming one is wired up. Don't fix a bug in one and assume the other followed.
 8. **Server-only imports.** Pulling `server-state.ts` into a client path breaks the build in a
    confusing way. Put shared types in `app-config.ts` / `llm.ts` / `chat-history.ts`.
-9. **`llmgps-shell.tsx` size.** At ~3.5k lines, edits in it are easy to make and hard to review.
+9. **The agent service's tool lockdown — Claude Code and Codex are NOT equally locked down.**
+   Claude Code runs with `--tools ""` (primary — an allowlist, so it fails closed as new tools are
+   added upstream) plus a redundant `--settings` deny list as a backstop. The deny list alone would
+   fail *open*: anything not named stays permitted, and the built-in set includes
+   capability-regaining tools like `Agent`, `Skill` and `ToolSearch`. This was verified with canary
+   tests to actually block command execution.
+
+   Codex has no equivalent of `--tools ""`. `sandboxMode: "read-only"` restricts writes only —
+   verified that `whoami` still executes and returns real output under it — and disabling the shell
+   tool alone was verified bypassed via Codex's web-search tool reading a local file over a
+   `file://` URL. What ships (shell + web-search off, network off, read-only sandbox) is best
+   effort, not a proven guarantee; assume Codex *can* still act, and rely on the container having
+   nothing to act on. Don't add a Codex capability (MCP config, a new tool) without re-running the
+   canary tests in `agent-service/README.md` — that file also documents that both CLIs confabulate
+   tool use in both directions, so a model's own claim of success or failure is not evidence.
+
+   **When verifying, do not trust the model.** It confabulates tool use in both directions — it
+   will claim to have created files it did not create, and misreport its own tool list. Use an
+   unguessable canary token, run an unrestricted control first to prove the probe detects access,
+   and check the filesystem rather than the reply. Procedure in `agent-service/README.md`.
+10. **`llmgps-shell.tsx` size.** At ~3.5k lines, edits in it are easy to make and hard to review.
    Keep changes narrow and localized.

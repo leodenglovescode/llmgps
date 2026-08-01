@@ -264,6 +264,11 @@ Providers are data plus a request shape. `ProviderPreset.requestShape` is one of
 - Wrap failures in `normalizeProviderError()` / `GpsError` so the workflow can record them as
   per-model failures instead of aborting the run.
 
+**If the provider is not reached over HTTP from llmgps** — for example the subscription CLIs —
+route it through `agent-service/` instead of adding a subprocess to `src/lib/gps.ts`. llmgps
+should keep making HTTP calls and nothing else; the isolation only holds if the risky work stays
+in its own container. See `agent-service/README.md`.
+
 **In all cases:**
 
 - **Credentials stay on the server.** Keys are read from the encrypted store in

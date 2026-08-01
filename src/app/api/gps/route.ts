@@ -17,6 +17,7 @@ export async function POST(request: NextRequest) {
     const executionSettings = await getExecutionSettings();
     const executionPayload = {
       ...payload,
+      agentServiceConfig: executionSettings.agentServiceConfig,
       apiKeys: executionSettings.apiKeys,
       customEndpointBaseUrl: executionSettings.customEndpointBaseUrl,
       ollamaBaseUrl: executionSettings.ollamaBaseUrl,

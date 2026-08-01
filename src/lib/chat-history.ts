@@ -53,7 +53,9 @@ function sanitizeModelSelection(input: unknown): ModelSelection | null {
     candidate.providerId !== "openrouter" &&
     candidate.providerId !== "deepseek" &&
     candidate.providerId !== "xai" &&
-    candidate.providerId !== "ollama"
+    candidate.providerId !== "ollama" &&
+    candidate.providerId !== "claude-code" &&
+    candidate.providerId !== "codex"
   ) {
     return null;
   }

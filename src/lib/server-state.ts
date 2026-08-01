@@ -15,6 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import {
   buildProxyUrl,
+  defaultAgentServiceConfig,
   defaultCustomEndpointConfig,
   defaultOllamaConfig,
   defaultRoutingPreferences,
@@ -22,6 +23,7 @@ import {
   defaultThinkingConfig,
   defaultUserMemoriesConfig,
   defaultWebSearchConfig,
+  sanitizeAgentServiceConfig,
   sanitizeCustomEndpointConfig,
   sanitizeLanguage,
   sanitizeOllamaConfig,
@@ -30,6 +32,7 @@ import {
   sanitizeThinkingConfig,
   sanitizeUserMemoriesConfig,
   sanitizeWebSearchConfig,
+  type AgentServiceConfig,
   type AppStatusPayload,
   type CustomEndpointConfig,
   type Language,
@@ -56,6 +59,7 @@ type PasswordRecord = {
 };
 
 type OwnerRecord = {
+  agentServiceConfig: AgentServiceConfig;
   apiKeys: Partial<Record<ProviderId, string>>;
   customEndpointConfig: CustomEndpointConfig;
   language: Language;
@@ -76,6 +80,7 @@ type StoreRecord = {
 };
 
 type OwnerSecrets = {
+  agentServiceConfig?: AgentServiceConfig;
   apiKeys: Partial<Record<ProviderId, string>>;
   customEndpointConfig?: CustomEndpointConfig;
   language?: Language;
@@ -108,6 +113,7 @@ type LegacyStoreFile = {
 };
 
 type SettingsUpdate = {
+  agentServiceConfig?: AgentServiceConfig;
   apiKeys?: Partial<Record<ProviderId, string | null>>;
   customEndpointConfig?: CustomEndpointConfig;
   language?: Language;
@@ -395,14 +401,29 @@ function sanitizeApiKeys(input?: Partial<Record<ProviderId, string>> | null) {
   return next;
 }
 
+/**
+ * Providers that hold a stored API key. Providers that authenticate some other way — Ollama, and
+ * the subscription CLIs behind the agent service — are appended by the caller based on whether
+ * their feature is enabled, since there is no key to check.
+ */
 function getConfiguredProviders(apiKeys: Partial<Record<ProviderId, string>>) {
   return PROVIDER_PRESETS.filter((provider) => {
-    if (provider.id === "ollama") {
+    if (provider.authStrategy !== "api-key") {
       return false;
     }
 
     return Boolean(apiKeys[provider.id]);
   }).map((provider) => provider.id);
+}
+
+/** Subscription providers are usable only when the agent service is configured. */
+function getAgentServiceProviders(config: AgentServiceConfig): ProviderId[] {
+  if (!config.enabled || !config.baseUrl.trim() || !config.sharedSecret.trim()) {
+    return [];
+  }
+  return PROVIDER_PRESETS.filter((provider) => provider.authStrategy === "subscription").map(
+    (provider) => provider.id,
+  );
 }
 
 function selectOwnerRow(database: DatabaseSync) {
@@ -428,6 +449,7 @@ function runInTransaction<T>(database: DatabaseSync, callback: () => T) {
 
 async function encryptSecrets(secrets: OwnerSecrets) {
   const payload = {
+    agentServiceConfig: sanitizeAgentServiceConfig(secrets.agentServiceConfig),
     apiKeys: sanitizeApiKeys(secrets.apiKeys),
     customEndpointConfig: sanitizeCustomEndpointConfig(secrets.customEndpointConfig),
     language: sanitizeLanguage(secrets.language),
@@ -467,6 +489,7 @@ async function decryptSecrets(rawEnvelope: string): Promise<OwnerSecrets> {
   const payload = (await decryptPayload(rawEnvelope)) as Partial<OwnerSecrets>;
 
   return {
+    agentServiceConfig: sanitizeAgentServiceConfig(payload.agentServiceConfig),
     apiKeys: sanitizeApiKeys(payload.apiKeys),
     customEndpointConfig: sanitizeCustomEndpointConfig(payload.customEndpointConfig),
     language: sanitizeLanguage(payload.language),
@@ -536,6 +559,7 @@ async function readLegacyStore(legacyJsonPath: string) {
     return {
       owner: parsed.owner
         ? {
+            agentServiceConfig: { ...defaultAgentServiceConfig },
             apiKeys: sanitizeApiKeys(parsed.owner.apiKeys),
             customEndpointConfig: { ...defaultCustomEndpointConfig },
             language: "auto" as const,
@@ -590,6 +614,7 @@ async function migrateLegacyJsonStore(database: DatabaseSync, legacyJsonPath: st
   }
 
   const encryptedSecrets = await encryptSecrets({
+    agentServiceConfig: { ...defaultAgentServiceConfig },
     apiKeys: legacyOwner.apiKeys,
     ollamaConfig: defaultOllamaConfig,
     proxyConfig: legacyOwner.proxyConfig,
@@ -640,6 +665,7 @@ async function readStore() {
 
   return {
     owner: {
+      agentServiceConfig: sanitizeAgentServiceConfig(secrets.agentServiceConfig),
       apiKeys: sanitizeApiKeys(secrets.apiKeys),
       customEndpointConfig: sanitizeCustomEndpointConfig(secrets.customEndpointConfig),
       language: sanitizeLanguage(secrets.language),
@@ -663,6 +689,7 @@ async function readStore() {
 async function writeOwner(owner: OwnerRecord, sessionSecret: string) {
   const database = await getDatabase();
   const encryptedSecrets = await encryptSecrets({
+    agentServiceConfig: owner.agentServiceConfig,
     apiKeys: owner.apiKeys,
     customEndpointConfig: owner.customEndpointConfig,
     language: owner.language,
@@ -718,7 +745,19 @@ export async function getAppStatus(username: string | null): Promise<AppStatusPa
     configuredProviders.push("ollama");
   }
 
+  if (owner) {
+    configuredProviders.push(...getAgentServiceProviders(owner.agentServiceConfig));
+  }
+
   return {
+    // The shared secret is a credential and never crosses to the client; only its presence does.
+    agentServiceConfig: authenticated && owner
+      ? {
+          enabled: owner.agentServiceConfig.enabled,
+          baseUrl: owner.agentServiceConfig.baseUrl,
+          hasSharedSecret: Boolean(owner.agentServiceConfig.sharedSecret.trim()),
+        }
+      : { enabled: false, baseUrl: defaultAgentServiceConfig.baseUrl, hasSharedSecret: false },
     authenticated,
     configuredProviders,
     customEndpointConfig: authenticated ? owner?.customEndpointConfig ?? { ...defaultCustomEndpointConfig } : { ...defaultCustomEndpointConfig },
@@ -752,6 +791,7 @@ export async function initializeOwner(username: string, password: string) {
 
   await writeOwner(
     {
+      agentServiceConfig: { ...defaultAgentServiceConfig },
       apiKeys: {},
       customEndpointConfig: { ...defaultCustomEndpointConfig },
       language: "auto",
@@ -857,12 +897,23 @@ export async function saveOwnerSettings(update: SettingsUpdate) {
     owner.thinkingConfig = sanitizeThinkingConfig({ ...owner.thinkingConfig, ...update.thinkingConfig });
   }
 
+  if (update.agentServiceConfig !== undefined) {
+    // A blank shared secret means "leave the stored one alone" — the client never receives the
+    // current value (only `hasSharedSecret`), so it cannot echo it back on an unrelated save.
+    const incoming = sanitizeAgentServiceConfig(update.agentServiceConfig);
+    owner.agentServiceConfig = {
+      ...incoming,
+      sharedSecret: incoming.sharedSecret || owner.agentServiceConfig.sharedSecret,
+    };
+  }
+
   await writeOwner(owner, store.sessionSecret);
 
   return {
     configuredProviders: [
       ...getConfiguredProviders(owner.apiKeys),
       ...(owner.ollamaConfig.enabled ? (["ollama"] as const) : []),
+      ...getAgentServiceProviders(owner.agentServiceConfig),
     ],
     ollamaConfig: owner.ollamaConfig,
     proxyConfig: owner.proxyConfig,
@@ -886,6 +937,7 @@ export async function getExecutionSettings() {
   }
 
   return {
+    agentServiceConfig: store.owner.agentServiceConfig,
     apiKeys: store.owner.apiKeys,
     customEndpointBaseUrl: store.owner.customEndpointConfig.baseUrl,
     ollamaBaseUrl: store.owner.ollamaConfig.enabled

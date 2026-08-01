@@ -2,6 +2,8 @@
 .gitignore
 .next
 node_modules
+agent-service
+docker-compose.yml
 npm-debug.log*
 Dockerfile
 README.md

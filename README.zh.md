@@ -116,8 +116,11 @@ llmgps 并不宣称发明了多智能体辩论、LLM 议会或 mixture-of-agents
 
 ## 功能特性
 - **三种推理模式**：Single、GPS、Debate，可逐条消息切换。
-- **12 个服务商接入**：OpenAI、Anthropic、Gemini、OpenRouter、DeepSeek、Kimi、Qwen、Mistral、
-  智谱、xAI、任意 OpenAI 兼容自定义端点，以及 Ollama——统一归入四种请求形态。
+- **14 个服务商接入**：OpenAI、Anthropic、Gemini、OpenRouter、DeepSeek、Kimi、Qwen、Mistral、
+  智谱、xAI、任意 OpenAI 兼容自定义端点、Ollama，以及**通过已有订阅使用的 Claude Code 与 Codex**
+  ——统一归入五种请求形态。
+- **订阅模式，无需 API Key**：直接复用你已经付费的 Claude Pro/Max 或 ChatGPT Plus，
+  详见[订阅模式服务商](#订阅模式服务商无需-api-key)。
 - **模型由你决定**：模型 ID 在设置中按服务商自行填写，而非从写死的列表中选取，因此新模型发布后无需等待
   llmgps 更新即可使用。
 - **实时流式输出**：所有回答模型的正文与推理过程同时逐 token 流式返回（OpenAI 兼容、Anthropic、Ollama
@@ -194,6 +197,45 @@ llmgps 将所有敏感配置以加密形式存放在 SQLite 中。
 - **单一 owner**：每个部署仅一个账号，会话 Cookie 由 HMAC 签名，签名密钥本身也存放在加密载荷中。
 
 这套机制防的是「有人在没有密钥的情况下直接读取数据库文件」，并不能替代「不要把本服务暴露在公网上」。
+
+### 订阅模式服务商（无需 API Key）
+
+如果你已经订阅了 **Claude Pro/Max** 或 **ChatGPT Plus**，llmgps 可以直接把它们当作模型使用——
+无需 API Key，也不按 token 计费。原理是调用你本机上已经登录好的 `claude` 与 `codex` 命令行工具。
+
+这两个 CLI 都是可以执行 shell 命令的编码 agent，而 llmgps 会把不可信的文本（联网搜索结果）放进
+每一个提示词里。因此它们**不会**运行在 llmgps 内部，而是运行在一个独立容器中：不含数据库、不含
+API Key、不含加密密钥。但两者的工具限制强度**并不相同**：Claude Code 经过验证确实禁用了全部工具、
+无法执行命令；Codex 没有等效的「一键禁用全部工具」开关，应当假定它仍可能执行操作，唯一的防线是
+这个容器里除了它自己的订阅凭据之外没有任何值得触碰的东西。完整威胁模型、两者差异与自行验证方法见
+[`agent-service/README.md`](agent-service/README.md)。
+
+```bash
+# 1. 先在宿主机登录一次
+claude          # 完成登录后退出
+codex           # 同上
+
+# 2. 启动两个容器
+export LLMGPS_DATA_KEY=your-strong-secret
+export LLMGPS_AGENT_SECRET=$(openssl rand -hex 32)
+docker compose up -d
+```
+
+随后在「设置 → 服务商」中启用 **Claude Code** 或 **Codex**，将服务地址填为
+`http://llmgps-agents:8080`，粘贴同一个 `LLMGPS_AGENT_SECRET`，点击**测试连接**。
+之后像其他服务商一样填入模型 ID（`sonnet`、`opus`、`haiku`、`gpt-5.6-terra` 等）即可。
+
+**启用前请注意：**
+
+- **Claude Code 与 Codex 的锁定强度不同。** Claude Code 的工具锁定经过验证确实能阻止命令执行；
+  Codex 做不到同等强度——它没有「一键移除全部工具」的开关，应当把它当作*在自己的容器内*仍可能执行
+  命令来对待，安全性依赖于容器里没有值得触碰的东西。测试过程与结论见
+  [`agent-service/README.md`](agent-service/README.md)。
+- agent 容器中会以明文形式持有你的订阅凭据——这正是它存在的目的。该容器被攻破会损失订阅访问权限，
+  但不会波及你的 API Key、聊天记录或数据库。
+- 延迟明显高于普通 API 调用：每次请求都需要启动一个 CLI 进程。因此并不适合承担共识判定、
+  查询生成这类廉价的辅助角色。
+- 请自行确认所用订阅的条款。它们本质上是交互式编码工具，从另一个应用中驱动它们未必符合订阅的预期用途。
 
 ### Ollama 接入
 1. 启动 Ollama。
