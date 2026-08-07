@@ -55,7 +55,7 @@ body:
     attributes:
       label: Affected provider / model
       description: If the problem is tied to a specific provider or model, name it. Otherwise write "n/a".
-      placeholder: "deepseek / deepseek-reasoner, or n/a"
+      placeholder: "deepseek / deepseek-v4-pro, or n/a"
     validations:
       required: true
 

@@ -278,17 +278,24 @@ function sanitizeModelSelection(input: unknown): ModelSelection | null {
     return null;
   }
 
-  const modelId = typeof candidate.modelId === "string" ? candidate.modelId.trim() : "";
+  const rawModelId = typeof candidate.modelId === "string" ? candidate.modelId.trim() : "";
   const labelSource = typeof candidate.label === "string" ? candidate.label.trim() : "";
 
-  if (!modelId) {
+  if (!rawModelId) {
     return null;
   }
+
+  // DeepSeek retired the `deepseek-chat` / `deepseek-reasoner` aliases; both were served by
+  // V4-Flash (non-thinking and thinking respectively), so Flash is the cost-neutral landing spot.
+  // Selections saved before the rename would otherwise fail at request time.
+  const legacyDeepseek =
+    providerId === "deepseek" && (rawModelId === "deepseek-chat" || rawModelId === "deepseek-reasoner");
+  const modelId = legacyDeepseek ? "deepseek-v4-flash" : rawModelId;
 
   return {
     providerId,
     modelId,
-    label: labelSource || modelId,
+    label: legacyDeepseek ? "DeepSeek V4 Flash" : labelSource || modelId,
   };
 }
 

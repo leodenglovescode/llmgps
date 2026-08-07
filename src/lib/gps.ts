@@ -484,6 +484,17 @@ async function sendOpenAICompatibleMessage(
   customEndpointBaseUrl?: string,
 ) {
   try {
+    const body: Record<string, unknown> = {
+      model: model.modelId,
+      messages,
+      temperature: 0.6,
+    };
+    // DeepSeek V4 has thinking on by default. This path is used for the short utility calls
+    // (memory relevance, consensus gate, compression) whose reasoning is discarded, so turn it off.
+    if (model.providerId === "deepseek") {
+      body.thinking = { type: "disabled" };
+    }
+
     const response = await proxyFetch(getOpenAICompatibleBaseUrl(model.providerId, customEndpointBaseUrl), {
       method: "POST",
       headers: {
@@ -496,11 +507,7 @@ async function sendOpenAICompatibleMessage(
             }
           : {}),
       },
-      body: JSON.stringify({
-        model: model.modelId,
-        messages,
-        temperature: 0.6,
-      }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(PROVIDER_REQUEST_TIMEOUT_MS),
     }, proxyUrl);
 
@@ -746,6 +753,12 @@ async function sendOpenAICompatibleMessageWithThinking(
     if (model.providerId === "openrouter") {
       // OpenRouter: ask for reasoning tokens
       body.include_reasoning = true;
+    }
+    if (model.providerId === "deepseek") {
+      // DeepSeek V4: thinking is a request parameter, not a separate model. The reasoning it
+      // streams back arrives on `reasoning_content`, which the chunk parser below already reads.
+      body.thinking = { type: "enabled" };
+      body.reasoning_effort = "high";
     }
 
     const response = await proxyFetch(getOpenAICompatibleBaseUrl(model.providerId, customEndpointBaseUrl), {
