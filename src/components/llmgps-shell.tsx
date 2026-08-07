@@ -2021,14 +2021,14 @@ export function LlmgpsShell() {
   return (
     <main
       data-theme={theme}
-      className="theme-shell flex min-h-[100dvh] bg-[var(--background)] text-[var(--foreground)]"
+      className="theme-shell flex h-[100dvh] overflow-hidden bg-[var(--background)] text-[var(--foreground)]"
     >
-      <aside className="flex w-20 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-color)] md:w-64">
+      <aside className="flex h-full w-20 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--surface-color)] md:w-64">
         <div className="border-b border-[var(--border)] px-4 py-5">
           <div className="llmgps-title">llmgps</div>
         </div>
 
-        <div className="flex flex-1 flex-col gap-1 p-2 md:p-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2 md:p-3">
           {sidebarItems.map((item) => {
             const active = item.id === "settings"
               ? activeView === "settings" || activeView === "apikeys"
@@ -2054,7 +2054,7 @@ export function LlmgpsShell() {
           })}
         </div>
 
-        <div className="flex flex-col gap-1 border-t border-[var(--border)] p-2 md:p-3">
+        <div className="mt-auto flex shrink-0 flex-col gap-1 border-t border-[var(--border)] p-2 md:p-3">
           <div className="hidden rounded-lg px-3 py-2 text-xs text-[var(--muted)] md:block">
             {t.sidebar.signedInAs} {status.username}
           </div>
@@ -2078,7 +2078,7 @@ export function LlmgpsShell() {
         </div>
       </aside>
 
-      <div className="relative flex min-w-0 flex-1 flex-col bg-[var(--background)]">
+      <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--background)]">
         {status.shouldPromptForApiKeys ? (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-6 backdrop-blur-sm">
             <div className="panel-fade-in w-full max-w-lg rounded-[28px] border border-[var(--border)] bg-[var(--surface-color)] p-8 shadow-xl">
