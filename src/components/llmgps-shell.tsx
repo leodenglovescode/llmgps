@@ -91,6 +91,27 @@ const sidebarItems: SidebarItem[] = [
   { id: "settings", emoji: "⚙️", label: "Settings" },
 ];
 
+type SettingsSectionId =
+  | "language"
+  | "providers"
+  | "routing"
+  | "compression"
+  | "proxy"
+  | "websearch"
+  | "memories"
+  | "thinking";
+
+const settingsSections: { id: SettingsSectionId; emoji: string; label: (t: Locale) => string }[] = [
+  { id: "language", emoji: "🌐", label: (t) => t.settings.language },
+  { id: "providers", emoji: "🔑", label: (t) => t.settings.providersAndModels },
+  { id: "routing", emoji: "🧭", label: (t) => t.settings.gpsRouting },
+  { id: "compression", emoji: "🗜️", label: (t) => t.settings.contextCompression },
+  { id: "proxy", emoji: "🛰️", label: (t) => t.settings.networkProxy },
+  { id: "websearch", emoji: "🔎", label: (t) => t.settings.webSearch },
+  { id: "memories", emoji: "🧠", label: (t) => t.settings.userMemories },
+  { id: "thinking", emoji: "💭", label: (t) => t.settings.extendedThinking },
+];
+
 const initialMessages: UiMessage[] = [];
 
 const initialStatus: AppStatusPayload = {
@@ -348,6 +369,48 @@ export function LlmgpsShell() {
   const outputPreviewBufferRef = useRef<Map<string, string>>(new Map());
   const outputPreviewFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionId>("language");
+  const settingsScrollRef = useRef<HTMLDivElement>(null);
+  const settingsNavRef = useRef<HTMLElement>(null);
+  const settingsSectionRefs = useRef<Partial<Record<SettingsSectionId, HTMLElement | null>>>({});
+
+  // Stable per-section ref callbacks — a fresh closure each render would detach and
+  // reattach every section ref on every keystroke in a settings field.
+  const settingsSectionRefCallbacks = useMemo(
+    () =>
+      Object.fromEntries(
+        settingsSections.map((section) => [
+          section.id,
+          (node: HTMLElement | null) => {
+            settingsSectionRefs.current[section.id] = node;
+          },
+        ]),
+      ) as Record<SettingsSectionId, (node: HTMLElement | null) => void>,
+    [],
+  );
+
+  function registerSettingsSection(id: SettingsSectionId) {
+    return settingsSectionRefCallbacks[id];
+  }
+
+  function scrollToSettingsSection(id: SettingsSectionId) {
+    const container = settingsScrollRef.current;
+    const target = settingsSectionRefs.current[id];
+    if (!container || !target) return;
+
+    // The nav is a sticky bar above the content on narrow screens, so the jump has to
+    // clear its height there; beside the content on wide screens, where it does not.
+    const stacked = !window.matchMedia("(min-width: 1024px)").matches;
+    const navOffset = stacked ? (settingsNavRef.current?.offsetHeight ?? 0) + 12 : 12;
+    const top =
+      target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop -
+      navOffset;
+
+    setActiveSettingsSection(id);
+    container.scrollTo({ top: Math.max(top, 0), behavior: "smooth" });
+  }
 
   function applyRoutingPreferences(nextPreferences: RoutingPreferencesPayload) {
     setCustomModels(nextPreferences.customModels);
@@ -719,6 +782,44 @@ export function LlmgpsShell() {
   useEffect(() => {
     setWelcomeIndex(0);
   }, [status.username]);
+
+  // Highlight the settings section currently under the top of the scroll area.
+  useEffect(() => {
+    if (activeView !== "settings") {
+      return;
+    }
+
+    const container = settingsScrollRef.current;
+    if (!container) {
+      return;
+    }
+
+    const syncActiveSection = () => {
+      const line = container.getBoundingClientRect().top + 140;
+      let current: SettingsSectionId = settingsSections[0].id;
+
+      for (const section of settingsSections) {
+        const node = settingsSectionRefs.current[section.id];
+        if (node && node.getBoundingClientRect().top <= line) {
+          current = section.id;
+        }
+      }
+
+      // The last section is usually too short to ever cross the line on its own.
+      if (container.scrollTop + container.clientHeight >= container.scrollHeight - 8) {
+        current = settingsSections[settingsSections.length - 1].id;
+      }
+
+      setActiveSettingsSection(current);
+    };
+
+    syncActiveSection();
+    container.addEventListener("scroll", syncActiveSection, { passive: true });
+
+    return () => {
+      container.removeEventListener("scroll", syncActiveSection);
+    };
+  }, [activeView]);
 
   useEffect(() => {
     if (welcomePrompts.length <= 1) {
@@ -2413,8 +2514,8 @@ export function LlmgpsShell() {
         ) : null}
 
         {activeView === "settings" ? (
-          <div key="view-settings" className="panel-fade-in h-full overflow-y-auto">
-            <div className="mx-auto w-full max-w-3xl space-y-10 px-6 py-10">
+          <div key="view-settings" ref={settingsScrollRef} className="panel-fade-in h-full overflow-y-auto">
+            <div className="mx-auto w-full max-w-5xl px-6 py-10">
               <div className="space-y-3">
                 <h2 className="text-2xl font-semibold">{t.settings.title}</h2>
                 <p className="text-[15px] text-[var(--muted)]">
@@ -2432,687 +2533,719 @@ export function LlmgpsShell() {
                 ) : null}
               </div>
 
-              <section className="space-y-4">
-                <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {t.settings.language}
-                </h3>
-                <div className="mt-4 flex flex-wrap items-center gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
-                  <select
-                    value={language}
-                    onChange={(event) => setLanguage(event.target.value as Language)}
-                    className="flex-1 appearance-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--muted)]"
-                  >
-                    <option value="auto">{t.settings.languageAuto}</option>
-                    <option value="en">{t.settings.languageEn}</option>
-                    <option value="zh">{t.settings.languageZh}</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => void saveLanguageSettings()}
-                    disabled={settingsBusy !== null && settingsBusy !== "language"}
-                    className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                  >
-                    {settingsBusy === "language" ? t.settings.savingLanguage : t.settings.saveLanguage}
-                  </button>
-                </div>
-              </section>
+              <div className="mt-8 flex flex-col gap-8 lg:flex-row lg:items-start">
+                <nav
+                  ref={settingsNavRef}
+                  aria-label={t.settings.title}
+                  className="sticky top-0 z-20 -mx-6 flex gap-2 overflow-x-auto border-b border-[var(--border)] bg-[var(--background)] px-6 py-3 lg:mx-0 lg:top-4 lg:w-56 lg:shrink-0 lg:flex-col lg:overflow-visible lg:border-b-0 lg:bg-transparent lg:px-0 lg:py-0"
+                >
+                  {settingsSections.map((section) => {
+                    const active = section.id === activeSettingsSection;
 
-              <section className="space-y-4">
-                <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {t.settings.providersAndModels}
-                </h3>
-                <div className="mt-4 flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
-                  <div>
-                    <div className="font-medium text-[15px]">{t.settings.manageApiKeys}</div>
-                    <div className="mt-1 text-xs text-[var(--muted)]">{t.settings.manageApiKeysDesc}</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveView("apikeys")}
-                    className="shrink-0 rounded-xl border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)]"
-                  >
-                    {t.settings.goToApiKeys}
-                  </button>
-                </div>
-              </section>
-
-              <section className="space-y-4">
-                <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {t.settings.gpsRouting}
-                </h3>
-
-                {availableModels.length === 0 ? (
-                  <p className="py-4 text-[15px] text-[var(--muted)]">
-                    {t.settings.gpsRoutingHint}
-                  </p>
-                ) : (
-                  <div className="mt-4 space-y-6 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
-                    <p className="text-sm text-[var(--muted)]">
-                      {t.settings.routingDefaults}
-                    </p>
-                    <div>
-                      <label className="mb-3 block text-sm font-medium">{t.settings.responders}</label>
-                      <div className="flex flex-wrap gap-2">
-                        {availableModels.map((model) => {
-                          const selected = responderModels.some(
-                            (entry) =>
-                              serializeModelSelection(entry) === serializeModelSelection(model),
-                          );
-                          const providerTaken = !selected && responderModels.some(
-                            (entry) => entry.providerId === model.providerId,
-                          );
-                          return (
-                            <button
-                              key={serializeModelSelection(model)}
-                              type="button"
-                              onClick={() => toggleResponderModel(model)}
-                              className={cx(
-                                "rounded-full border px-4 py-2 text-sm transition-colors",
-                                selected
-                                  ? "border-[var(--foreground)] bg-[var(--foreground)] font-medium text-[var(--background)]"
-                                  : providerTaken
-                                    ? "border-[var(--border)] bg-[var(--background)] text-[var(--muted)] opacity-40 cursor-not-allowed"
-                                    : "border-[var(--border)] bg-[var(--background)] text-[var(--muted)] hover:border-[var(--muted)] hover:text-[var(--foreground)]",
-                              )}
-                            >
-                              {model.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="pt-2">
-                      <label className="mb-3 block text-sm font-medium">{t.settings.synthesizerModel}</label>
-                      <select
-                        value={synthesizerModel ? serializeModelSelection(synthesizerModel) : ""}
-                        onChange={(event) => {
-                          const nextModel = availableModels.find(
-                            (model) => serializeModelSelection(model) === event.target.value,
-                          );
-                          setSynthesizerModel(nextModel || null);
-                        }}
-                        className="w-full appearance-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--muted)]"
+                    return (
+                      <button
+                        key={section.id}
+                        type="button"
+                        aria-current={active ? "true" : undefined}
+                        onClick={() => scrollToSettingsSection(section.id)}
+                        className={cx(
+                          "flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-left text-sm transition-colors lg:w-full lg:whitespace-normal",
+                          active
+                            ? "bg-[var(--surface-muted)] font-medium text-[var(--foreground)]"
+                            : "text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--foreground)]",
+                        )}
                       >
-                        {availableModels.map((model) => (
-                          <option
-                            key={serializeModelSelection(model)}
-                            value={serializeModelSelection(model)}
-                          >
-                            {model.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                        <span aria-hidden="true">{section.emoji}</span>
+                        <span>{section.label(t)}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
 
-                    <div className="pt-2">
-                      <label className="mb-1 block text-sm font-medium">{t.settings.searchQueryModel}</label>
-                      <p className="mb-2 text-xs text-[var(--muted)]">{t.settings.searchQueryModelDesc}</p>
+                <div className="min-w-0 flex-1 space-y-10">
+                  <section ref={registerSettingsSection("language")} className="space-y-4">
+                    <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      {t.settings.language}
+                    </h3>
+                    <div className="mt-4 flex flex-wrap items-center gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
                       <select
-                        value={searchQueryModel ? serializeModelSelection(searchQueryModel) : ""}
-                        onChange={(event) => {
-                          const nextModel = availableModels.find(
-                            (model) => serializeModelSelection(model) === event.target.value,
-                          );
-                          setSearchQueryModel(nextModel ?? null);
-                        }}
-                        className="w-full appearance-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--muted)]"
+                        value={language}
+                        onChange={(event) => setLanguage(event.target.value as Language)}
+                        className="flex-1 appearance-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--muted)]"
                       >
-                        <option value="">{t.settings.noModel}</option>
-                        {availableModels.map((model) => (
-                          <option
-                            key={serializeModelSelection(model)}
-                            value={serializeModelSelection(model)}
-                          >
-                            {model.label}
-                          </option>
-                        ))}
+                        <option value="auto">{t.settings.languageAuto}</option>
+                        <option value="en">{t.settings.languageEn}</option>
+                        <option value="zh">{t.settings.languageZh}</option>
                       </select>
-                    </div>
-
-                    <div className="pt-2">
-                      <label className="mb-1 block text-sm font-medium">{t.settings.compressionModelLabel}</label>
-                      <p className="mb-2 text-xs text-[var(--muted)]">{t.settings.compressionModelDesc}</p>
-                      <select
-                        value={compressionModel ? serializeModelSelection(compressionModel) : ""}
-                        onChange={(event) => {
-                          const nextModel = availableModels.find(
-                            (model) => serializeModelSelection(model) === event.target.value,
-                          );
-                          setCompressionModel(nextModel ?? null);
-                        }}
-                        className="w-full appearance-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--muted)]"
-                      >
-                        <option value="">{t.settings.usesSynthesizer}</option>
-                        {availableModels.map((model) => (
-                          <option
-                            key={serializeModelSelection(model)}
-                            value={serializeModelSelection(model)}
-                          >
-                            {model.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div className="flex justify-end pt-2">
                       <button
                         type="button"
-                        onClick={() => void saveRoutingPreferences()}
-                        disabled={settingsBusy !== null && settingsBusy !== "routing"}
+                        onClick={() => void saveLanguageSettings()}
+                        disabled={settingsBusy !== null && settingsBusy !== "language"}
                         className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
                       >
-                        {settingsBusy === "routing" ? t.settings.savingDefaults : t.settings.saveRoutingDefaults}
+                        {settingsBusy === "language" ? t.settings.savingLanguage : t.settings.saveLanguage}
                       </button>
                     </div>
-                  </div>
-                )}
-              </section>
+                  </section>
 
-              <section className="space-y-4 pb-6">
-                <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {t.settings.contextCompression}
-                </h3>
-
-                <div className="mt-4 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="text-sm font-medium">{t.settings.enableCompression}</label>
-                      <p className="mt-0.5 text-xs text-[var(--muted)]">
-                        {t.settings.compressionDesc}
-                      </p>
+                  <section ref={registerSettingsSection("providers")} className="space-y-4">
+                    <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      {t.settings.providersAndModels}
+                    </h3>
+                    <div className="mt-4 flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
+                      <div>
+                        <div className="font-medium text-[15px]">{t.settings.manageApiKeys}</div>
+                        <div className="mt-1 text-xs text-[var(--muted)]">{t.settings.manageApiKeysDesc}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveView("apikeys")}
+                        className="shrink-0 rounded-xl border border-[var(--border)] px-4 py-2 text-sm font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-muted)]"
+                      >
+                        {t.settings.goToApiKeys}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setCompressionEnabled((v) => !v)}
-                      className={cx(
-                        "relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200",
-                        compressionEnabled ? "bg-[var(--foreground)]" : "bg-[var(--border)]",
-                      )}
-                    >
-                      <span
-                        className={cx(
-                          "inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200",
-                          compressionEnabled ? "translate-x-4" : "translate-x-0",
-                        )}
-                      />
-                    </button>
-                  </div>
+                  </section>
 
-                  {compressionEnabled && (
-                    <>
+                  <section ref={registerSettingsSection("routing")} className="space-y-4">
+                    <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      {t.settings.gpsRouting}
+                    </h3>
+
+                    {availableModels.length === 0 ? (
+                      <p className="py-4 text-[15px] text-[var(--muted)]">
+                        {t.settings.gpsRoutingHint}
+                      </p>
+                    ) : (
+                      <div className="mt-4 space-y-6 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
+                        <p className="text-sm text-[var(--muted)]">
+                          {t.settings.routingDefaults}
+                        </p>
+                        <div>
+                          <label className="mb-3 block text-sm font-medium">{t.settings.responders}</label>
+                          <div className="flex flex-wrap gap-2">
+                            {availableModels.map((model) => {
+                              const selected = responderModels.some(
+                                (entry) =>
+                                  serializeModelSelection(entry) === serializeModelSelection(model),
+                              );
+                              const providerTaken = !selected && responderModels.some(
+                                (entry) => entry.providerId === model.providerId,
+                              );
+                              return (
+                                <button
+                                  key={serializeModelSelection(model)}
+                                  type="button"
+                                  onClick={() => toggleResponderModel(model)}
+                                  className={cx(
+                                    "rounded-full border px-4 py-2 text-sm transition-colors",
+                                    selected
+                                      ? "border-[var(--foreground)] bg-[var(--foreground)] font-medium text-[var(--background)]"
+                                      : providerTaken
+                                        ? "border-[var(--border)] bg-[var(--background)] text-[var(--muted)] opacity-40 cursor-not-allowed"
+                                        : "border-[var(--border)] bg-[var(--background)] text-[var(--muted)] hover:border-[var(--muted)] hover:text-[var(--foreground)]",
+                                  )}
+                                >
+                                  {model.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="pt-2">
+                          <label className="mb-3 block text-sm font-medium">{t.settings.synthesizerModel}</label>
+                          <select
+                            value={synthesizerModel ? serializeModelSelection(synthesizerModel) : ""}
+                            onChange={(event) => {
+                              const nextModel = availableModels.find(
+                                (model) => serializeModelSelection(model) === event.target.value,
+                              );
+                              setSynthesizerModel(nextModel || null);
+                            }}
+                            className="w-full appearance-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--muted)]"
+                          >
+                            {availableModels.map((model) => (
+                              <option
+                                key={serializeModelSelection(model)}
+                                value={serializeModelSelection(model)}
+                              >
+                                {model.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="pt-2">
+                          <label className="mb-1 block text-sm font-medium">{t.settings.searchQueryModel}</label>
+                          <p className="mb-2 text-xs text-[var(--muted)]">{t.settings.searchQueryModelDesc}</p>
+                          <select
+                            value={searchQueryModel ? serializeModelSelection(searchQueryModel) : ""}
+                            onChange={(event) => {
+                              const nextModel = availableModels.find(
+                                (model) => serializeModelSelection(model) === event.target.value,
+                              );
+                              setSearchQueryModel(nextModel ?? null);
+                            }}
+                            className="w-full appearance-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--muted)]"
+                          >
+                            <option value="">{t.settings.noModel}</option>
+                            {availableModels.map((model) => (
+                              <option
+                                key={serializeModelSelection(model)}
+                                value={serializeModelSelection(model)}
+                              >
+                                {model.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="pt-2">
+                          <label className="mb-1 block text-sm font-medium">{t.settings.compressionModelLabel}</label>
+                          <p className="mb-2 text-xs text-[var(--muted)]">{t.settings.compressionModelDesc}</p>
+                          <select
+                            value={compressionModel ? serializeModelSelection(compressionModel) : ""}
+                            onChange={(event) => {
+                              const nextModel = availableModels.find(
+                                (model) => serializeModelSelection(model) === event.target.value,
+                              );
+                              setCompressionModel(nextModel ?? null);
+                            }}
+                            className="w-full appearance-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-4 py-2.5 text-[15px] outline-none transition-colors focus:border-[var(--muted)]"
+                          >
+                            <option value="">{t.settings.usesSynthesizer}</option>
+                            {availableModels.map((model) => (
+                              <option
+                                key={serializeModelSelection(model)}
+                                value={serializeModelSelection(model)}
+                              >
+                                {model.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="flex justify-end pt-2">
+                          <button
+                            type="button"
+                            onClick={() => void saveRoutingPreferences()}
+                            disabled={settingsBusy !== null && settingsBusy !== "routing"}
+                            className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                          >
+                            {settingsBusy === "routing" ? t.settings.savingDefaults : t.settings.saveRoutingDefaults}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+
+                  <section ref={registerSettingsSection("compression")} className="space-y-4 pb-6">
+                    <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      {t.settings.contextCompression}
+                    </h3>
+
+                    <div className="mt-4 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
                       <div className="flex items-center justify-between">
                         <div>
-                          <label className="text-sm font-medium">{t.settings.rollingContext}</label>
+                          <label className="text-sm font-medium">{t.settings.enableCompression}</label>
                           <p className="mt-0.5 text-xs text-[var(--muted)]">
-                            {t.settings.rollingContextDesc}
+                            {t.settings.compressionDesc}
                           </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => setRollingContext((v) => !v)}
+                          onClick={() => setCompressionEnabled((v) => !v)}
                           className={cx(
                             "relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200",
-                            rollingContext ? "bg-[var(--foreground)]" : "bg-[var(--border)]",
+                            compressionEnabled ? "bg-[var(--foreground)]" : "bg-[var(--border)]",
                           )}
                         >
                           <span
                             className={cx(
                               "inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200",
-                              rollingContext ? "translate-x-4" : "translate-x-0",
+                              compressionEnabled ? "translate-x-4" : "translate-x-0",
                             )}
                           />
                         </button>
                       </div>
 
-                      <div className="flex items-center justify-between gap-4">
-                        <div>
-                          <label className="text-sm font-medium">{t.settings.targetTokenBudget}</label>
-                          <p className="mt-0.5 text-xs text-[var(--muted)]">
-                            {t.settings.targetTokenDesc}
-                          </p>
+                      {compressionEnabled && (
+                        <>
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <label className="text-sm font-medium">{t.settings.rollingContext}</label>
+                              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                                {t.settings.rollingContextDesc}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setRollingContext((v) => !v)}
+                              className={cx(
+                                "relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200",
+                                rollingContext ? "bg-[var(--foreground)]" : "bg-[var(--border)]",
+                              )}
+                            >
+                              <span
+                                className={cx(
+                                  "inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200",
+                                  rollingContext ? "translate-x-4" : "translate-x-0",
+                                )}
+                              />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-4">
+                            <div>
+                              <label className="text-sm font-medium">{t.settings.targetTokenBudget}</label>
+                              <p className="mt-0.5 text-xs text-[var(--muted)]">
+                                {t.settings.targetTokenDesc}
+                              </p>
+                            </div>
+                            <input
+                              type="number"
+                              min={300}
+                              max={8000}
+                              step={100}
+                              value={compressionTargetTokens}
+                              onChange={(e) => setCompressionTargetTokens(Number(e.target.value))}
+                              className="w-24 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-right text-sm"
+                            />
+                          </div>
+
+                        </>
+                      )}
+
+                      {compressionHistory.length > 0 && (
+                        <div className="space-y-1.5 border-t border-[var(--border)] pt-3">
+                          <p className="text-xs font-medium text-[var(--muted)]">{t.settings.compressionHistoryTitle}</p>
+                          {compressionHistory.map((round) => (
+                            <div key={round.roundNumber} className="flex items-center justify-between text-xs text-[var(--muted)]">
+                              <span>{t.settings.round} {round.roundNumber}</span>
+                              <span>{round.originalTokenEstimate} → {round.compressedTokenEstimate} {t.settings.tokens}</span>
+                            </div>
+                          ))}
                         </div>
-                        <input
-                          type="number"
-                          min={300}
-                          max={8000}
-                          step={100}
-                          value={compressionTargetTokens}
-                          onChange={(e) => setCompressionTargetTokens(Number(e.target.value))}
-                          className="w-24 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-right text-sm"
-                        />
+                      )}
+
+                      <div className="flex justify-end pt-2">
+                        <button
+                          type="button"
+                          onClick={() => void saveRoutingPreferences()}
+                          disabled={settingsBusy !== null && settingsBusy !== "routing"}
+                          className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                        >
+                          {settingsBusy === "routing" ? t.settings.savingCompression : t.settings.saveCompression}
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+
+                  <section ref={registerSettingsSection("proxy")} className="space-y-4 pb-20">
+                    <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      {t.settings.networkProxy}
+                    </h3>
+
+                    <div className="mt-4 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-sm font-medium">{t.settings.enableProxy}</label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProxyConfig((current) => ({ ...current, enabled: !current.enabled }))
+                          }
+                          className={cx(
+                            "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus:outline-none",
+                            proxyConfig.enabled ? "bg-[var(--foreground)]" : "bg-[var(--muted)]",
+                          )}
+                        >
+                          <span className="sr-only">{t.settings.useProxy}</span>
+                          <span
+                            aria-hidden="true"
+                            className={cx(
+                              "pointer-events-none absolute left-0 inline-block h-4 w-4 transform rounded-full bg-[var(--background)] shadow ring-0 transition-transform",
+                              proxyConfig.enabled ? "translate-x-4" : "translate-x-0",
+                            )}
+                          />
+                        </button>
                       </div>
 
-                    </>
-                  )}
+                      {proxyConfig.enabled ? (
+                        <div className="mt-4 grid gap-4 animate-in fade-in slide-in-from-top-2">
+                          <div className="grid grid-cols-2 gap-4">
+                            <div>
+                              <label className="mb-1 block text-xs text-[var(--muted)]">{t.settings.protocol}</label>
+                              <select
+                                value={proxyConfig.type}
+                                onChange={(event) =>
+                                  setProxyConfig((current) => ({
+                                    ...current,
+                                    type: event.target.value as ProxyConfig["type"],
+                                  }))
+                                }
+                                className="w-full appearance-none rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                              >
+                                <option value="none">{t.settings.proxyDisabled}</option>
+                                <option value="http">{t.settings.proxyHttp}</option>
+                                <option value="socks5">{t.settings.proxySocks5}</option>
+                              </select>
+                            </div>
+                          </div>
 
-                  {compressionHistory.length > 0 && (
-                    <div className="space-y-1.5 border-t border-[var(--border)] pt-3">
-                      <p className="text-xs font-medium text-[var(--muted)]">{t.settings.compressionHistoryTitle}</p>
-                      {compressionHistory.map((round) => (
-                        <div key={round.roundNumber} className="flex items-center justify-between text-xs text-[var(--muted)]">
-                          <span>{t.settings.round} {round.roundNumber}</span>
-                          <span>{round.originalTokenEstimate} → {round.compressedTokenEstimate} {t.settings.tokens}</span>
+                          <div className="grid grid-cols-[1fr_auto] gap-4">
+                            <div>
+                              <label className="mb-1 block text-xs text-[var(--muted)]">{t.settings.hostIp}</label>
+                              <input
+                                type="text"
+                                placeholder="127.0.0.1"
+                                value={proxyConfig.host}
+                                onChange={(event) =>
+                                  setProxyConfig((current) => ({
+                                    ...current,
+                                    host: event.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                              />
+                            </div>
+                            <div className="w-24">
+                              <label className="mb-1 block text-xs text-[var(--muted)]">{t.settings.port}</label>
+                              <input
+                                type="text"
+                                placeholder="1080"
+                                value={proxyConfig.port}
+                                onChange={(event) =>
+                                  setProxyConfig((current) => ({
+                                    ...current,
+                                    port: event.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-4">
+                            <div>
+                              <label className="mb-1 block text-xs text-[var(--muted)]">
+                                {t.settings.usernameOptional}
+                              </label>
+                              <input
+                                type="text"
+                                autoComplete="off"
+                                placeholder="user"
+                                value={proxyConfig.username}
+                                onChange={(event) =>
+                                  setProxyConfig((current) => ({
+                                    ...current,
+                                    username: event.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-xs text-[var(--muted)]">
+                                {t.settings.passwordOptional}
+                              </label>
+                              <input
+                                type="password"
+                                autoComplete="off"
+                                placeholder="••••"
+                                value={proxyConfig.password}
+                                onChange={(event) =>
+                                  setProxyConfig((current) => ({
+                                    ...current,
+                                    password: event.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() => void saveProxySettings()}
+                        disabled={settingsBusy !== null && settingsBusy !== "proxy"}
+                        className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                      >
+                        {settingsBusy === "proxy" ? t.settings.savingProxy : t.settings.saveProxy}
+                      </button>
+                    </div>
+                  </section>
+
+                  <section ref={registerSettingsSection("websearch")} className="space-y-4 pb-20">
+                    <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      {t.settings.webSearch}
+                    </h3>
+
+                    <div className="mt-4 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <label className="text-sm font-medium">{t.settings.enableWebSearch}</label>
+                          <p className="text-xs text-[var(--muted)]">
+                            {t.settings.webSearchDesc}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setWebSearchConfig((current) => ({ ...current, enabled: !current.enabled }))
+                          }
+                          className={cx(
+                            "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors",
+                            webSearchConfig.enabled ? "bg-green-500" : "bg-[var(--border)]",
+                          )}
+                        >
+                          <span
+                            className={cx(
+                              "pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform",
+                              webSearchConfig.enabled ? "translate-x-5" : "translate-x-0",
+                            )}
+                          />
+                        </button>
+                      </div>
+
+                      {webSearchConfig.enabled ? (
+                        <div className="space-y-4">
+                          <div>
+                            <label className="mb-1 block text-xs text-[var(--muted)]">
+                              {t.settings.searchProvider}
+                            </label>
+                            <select
+                              value={webSearchConfig.provider}
+                              onChange={(event) =>
+                                setWebSearchConfig((current) => ({
+                                  ...current,
+                                  provider: event.target.value as "brave" | "tavily",
+                                }))
+                              }
+                              className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                            >
+                              <option value="brave">{t.settings.braveSearch}</option>
+                              <option value="tavily">{t.settings.tavily}</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs text-[var(--muted)]">
+                              {webSearchConfig.provider === "brave" ? t.settings.braveApiKey : t.settings.tavilyApiKey}
+                            </label>
+                            <input
+                              type="password"
+                              autoComplete="off"
+                              placeholder={webSearchConfig.provider === "brave" ? "BSA..." : "tvly-..."}
+                              value={webSearchConfig.apiKey}
+                              onChange={(event) =>
+                                setWebSearchConfig((current) => ({
+                                  ...current,
+                                  apiKey: event.target.value,
+                                }))
+                              }
+                              className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                            />
+                            <p className="mt-1 text-xs text-[var(--muted)]">
+                              {webSearchConfig.provider === "brave" ? (
+                                <>Get a free key at{" "}
+                                  <a href="https://brave.com/search/api/" target="_blank" rel="noopener noreferrer" className="underline">
+                                    brave.com/search/api
+                                  </a>
+                                  {" "}(2,000 req/month free).
+                                </>
+                              ) : (
+                                <>Get a free key at{" "}
+                                  <a href="https://app.tavily.com/" target="_blank" rel="noopener noreferrer" className="underline">
+                                    app.tavily.com
+                                  </a>
+                                  {" "}(1,000 req/month free).
+                                </>
+                              )}
+                            </p>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs text-[var(--muted)]">
+                              {t.settings.maxResults}
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={webSearchConfig.maxResults}
+                              onChange={(event) =>
+                                setWebSearchConfig((current) => ({
+                                  ...current,
+                                  maxResults: Math.max(1, Math.min(10, Number(event.target.value) || 5)),
+                                }))
+                              }
+                              className="w-24 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() => void saveWebSearchSettings()}
+                        disabled={settingsBusy !== null && settingsBusy !== "websearch"}
+                        className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                      >
+                        {settingsBusy === "websearch" ? t.settings.savingWebSearch : t.settings.saveWebSearch}
+                      </button>
+                    </div>
+                  </section>
+
+                  <section ref={registerSettingsSection("memories")} className="space-y-4 pb-20">
+                    <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
+                      {t.settings.userMemories}
+                    </h3>
+                    <p className="text-sm text-[var(--muted)]">{t.settings.userMemoriesDesc}</p>
+
+                    <div className="flex items-center gap-3">
+                      <input
+                        id="enable-memories"
+                        type="checkbox"
+                        checked={userMemoriesConfig.enabled}
+                        onChange={(e) => setUserMemoriesConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+                        className="h-4 w-4 rounded"
+                      />
+                      <label htmlFor="enable-memories" className="text-sm font-medium">
+                        {t.settings.enableMemories}
+                      </label>
+                    </div>
+
+                    <div className="space-y-2">
+                      {userMemoriesConfig.memories.map((mem) => (
+                        <div key={mem.id} className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                          <span className="flex-1 text-sm">{mem.text}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUserMemoriesConfig((prev) => ({
+                                ...prev,
+                                memories: prev.memories.filter((m) => m.id !== mem.id),
+                              }))
+                            }
+                            className="shrink-0 text-[var(--muted)] hover:text-red-500"
+                          >
+                            ×
+                          </button>
                         </div>
                       ))}
                     </div>
-                  )}
 
-                  <div className="flex justify-end pt-2">
-                    <button
-                      type="button"
-                      onClick={() => void saveRoutingPreferences()}
-                      disabled={settingsBusy !== null && settingsBusy !== "routing"}
-                      className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                    >
-                      {settingsBusy === "routing" ? t.settings.savingCompression : t.settings.saveCompression}
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              <section className="space-y-4 pb-20">
-                <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {t.settings.networkProxy}
-                </h3>
-
-                <div className="mt-4 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-medium">{t.settings.enableProxy}</label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setProxyConfig((current) => ({ ...current, enabled: !current.enabled }))
-                      }
-                      className={cx(
-                        "relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus:outline-none",
-                        proxyConfig.enabled ? "bg-[var(--foreground)]" : "bg-[var(--muted)]",
-                      )}
-                    >
-                      <span className="sr-only">{t.settings.useProxy}</span>
-                      <span
-                        aria-hidden="true"
-                        className={cx(
-                          "pointer-events-none absolute left-0 inline-block h-4 w-4 transform rounded-full bg-[var(--background)] shadow ring-0 transition-transform",
-                          proxyConfig.enabled ? "translate-x-4" : "translate-x-0",
-                        )}
-                      />
-                    </button>
-                  </div>
-
-                  {proxyConfig.enabled ? (
-                    <div className="mt-4 grid gap-4 animate-in fade-in slide-in-from-top-2">
-                      <div className="grid grid-cols-2 gap-4">
-                        <div>
-                          <label className="mb-1 block text-xs text-[var(--muted)]">{t.settings.protocol}</label>
-                          <select
-                            value={proxyConfig.type}
-                            onChange={(event) =>
-                              setProxyConfig((current) => ({
-                                ...current,
-                                type: event.target.value as ProxyConfig["type"],
-                              }))
+                    {userMemoriesConfig.memories.length < 20 ? (
+                      <div className="space-y-2">
+                        <textarea
+                          value={memoryDraft}
+                          onChange={(e) => setMemoryDraft(e.target.value)}
+                          placeholder={t.settings.memoryPlaceholder}
+                          rows={3}
+                          className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--foreground)]"
+                        />
+                        <div className="flex items-center justify-between">
+                          <span className={`text-xs ${memoryDraft.trim().split(/\s+/).filter(Boolean).length > 160 ? "text-red-500" : "text-[var(--muted)]"}`}>
+                            {t.settings.wordCount(memoryDraft.trim().split(/\s+/).filter(Boolean).length)}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={
+                              !memoryDraft.trim() ||
+                              memoryDraft.trim().split(/\s+/).filter(Boolean).length > 160
                             }
-                            className="w-full appearance-none rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
+                            onClick={() => {
+                              const text = memoryDraft.trim();
+                              if (!text) return;
+                              const words = text.split(/\s+/).filter(Boolean);
+                              if (words.length > 160) return;
+                              setUserMemoriesConfig((prev) => ({
+                                ...prev,
+                                memories: [...prev.memories, { id: makeId(), text }],
+                              }));
+                              setMemoryDraft("");
+                            }}
+                            className="rounded-xl border border-[var(--border)] px-4 py-1.5 text-sm font-medium transition-opacity hover:opacity-80 disabled:opacity-40"
                           >
-                            <option value="none">{t.settings.proxyDisabled}</option>
-                            <option value="http">{t.settings.proxyHttp}</option>
-                            <option value="socks5">{t.settings.proxySocks5}</option>
-                          </select>
+                            {t.settings.addMemory}
+                          </button>
                         </div>
                       </div>
+                    ) : null}
 
-                      <div className="grid grid-cols-[1fr_auto] gap-4">
-                        <div>
-                          <label className="mb-1 block text-xs text-[var(--muted)]">{t.settings.hostIp}</label>
-                          <input
-                            type="text"
-                            placeholder="127.0.0.1"
-                            value={proxyConfig.host}
-                            onChange={(event) =>
-                              setProxyConfig((current) => ({
-                                ...current,
-                                host: event.target.value,
-                              }))
-                            }
-                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
-                          />
-                        </div>
-                        <div className="w-24">
-                          <label className="mb-1 block text-xs text-[var(--muted)]">{t.settings.port}</label>
-                          <input
-                            type="text"
-                            placeholder="1080"
-                            value={proxyConfig.port}
-                            onChange={(event) =>
-                              setProxyConfig((current) => ({
-                                ...current,
-                                port: event.target.value,
-                              }))
-                            }
-                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-4">
-                        <div>
-                          <label className="mb-1 block text-xs text-[var(--muted)]">
-                            {t.settings.usernameOptional}
-                          </label>
-                          <input
-                            type="text"
-                            autoComplete="off"
-                            placeholder="user"
-                            value={proxyConfig.username}
-                            onChange={(event) =>
-                              setProxyConfig((current) => ({
-                                ...current,
-                                username: event.target.value,
-                              }))
-                            }
-                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-xs text-[var(--muted)]">
-                            {t.settings.passwordOptional}
-                          </label>
-                          <input
-                            type="password"
-                            autoComplete="off"
-                            placeholder="••••"
-                            value={proxyConfig.password}
-                            onChange={(event) =>
-                              setProxyConfig((current) => ({
-                                ...current,
-                                password: event.target.value,
-                              }))
-                            }
-                            className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    onClick={() => void saveProxySettings()}
-                    disabled={settingsBusy !== null && settingsBusy !== "proxy"}
-                    className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                  >
-                    {settingsBusy === "proxy" ? t.settings.savingProxy : t.settings.saveProxy}
-                  </button>
-                </div>
-              </section>
-
-              <section className="space-y-4 pb-20">
-                <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {t.settings.webSearch}
-                </h3>
-
-                <div className="mt-4 space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="text-sm font-medium">{t.settings.enableWebSearch}</label>
-                      <p className="text-xs text-[var(--muted)]">
-                        {t.settings.webSearchDesc}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setWebSearchConfig((current) => ({ ...current, enabled: !current.enabled }))
-                      }
-                      className={cx(
-                        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors",
-                        webSearchConfig.enabled ? "bg-green-500" : "bg-[var(--border)]",
-                      )}
-                    >
-                      <span
-                        className={cx(
-                          "pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition-transform",
-                          webSearchConfig.enabled ? "translate-x-5" : "translate-x-0",
-                        )}
-                      />
-                    </button>
-                  </div>
-
-                  {webSearchConfig.enabled ? (
-                    <div className="space-y-4">
-                      <div>
-                        <label className="mb-1 block text-xs text-[var(--muted)]">
-                          {t.settings.searchProvider}
-                        </label>
-                        <select
-                          value={webSearchConfig.provider}
-                          onChange={(event) =>
-                            setWebSearchConfig((current) => ({
-                              ...current,
-                              provider: event.target.value as "brave" | "tavily",
-                            }))
-                          }
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
-                        >
-                          <option value="brave">{t.settings.braveSearch}</option>
-                          <option value="tavily">{t.settings.tavily}</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-[var(--muted)]">
-                          {webSearchConfig.provider === "brave" ? t.settings.braveApiKey : t.settings.tavilyApiKey}
-                        </label>
-                        <input
-                          type="password"
-                          autoComplete="off"
-                          placeholder={webSearchConfig.provider === "brave" ? "BSA..." : "tvly-..."}
-                          value={webSearchConfig.apiKey}
-                          onChange={(event) =>
-                            setWebSearchConfig((current) => ({
-                              ...current,
-                              apiKey: event.target.value,
-                            }))
-                          }
-                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
-                        />
-                        <p className="mt-1 text-xs text-[var(--muted)]">
-                          {webSearchConfig.provider === "brave" ? (
-                            <>Get a free key at{" "}
-                              <a href="https://brave.com/search/api/" target="_blank" rel="noopener noreferrer" className="underline">
-                                brave.com/search/api
-                              </a>
-                              {" "}(2,000 req/month free).
-                            </>
-                          ) : (
-                            <>Get a free key at{" "}
-                              <a href="https://app.tavily.com/" target="_blank" rel="noopener noreferrer" className="underline">
-                                app.tavily.com
-                              </a>
-                              {" "}(1,000 req/month free).
-                            </>
-                          )}
-                        </p>
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-[var(--muted)]">
-                          {t.settings.maxResults}
-                        </label>
-                        <input
-                          type="number"
-                          min={1}
-                          max={10}
-                          value={webSearchConfig.maxResults}
-                          onChange={(event) =>
-                            setWebSearchConfig((current) => ({
-                              ...current,
-                              maxResults: Math.max(1, Math.min(10, Number(event.target.value) || 5)),
-                            }))
-                          }
-                          className="w-24 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:border-[var(--muted)]"
-                        />
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    onClick={() => void saveWebSearchSettings()}
-                    disabled={settingsBusy !== null && settingsBusy !== "websearch"}
-                    className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                  >
-                    {settingsBusy === "websearch" ? t.settings.savingWebSearch : t.settings.saveWebSearch}
-                  </button>
-                </div>
-              </section>
-
-              <section className="space-y-4 pb-20">
-                <h3 className="border-b border-[var(--border)] pb-2 text-sm font-semibold uppercase tracking-wider text-[var(--muted)]">
-                  {t.settings.userMemories}
-                </h3>
-                <p className="text-sm text-[var(--muted)]">{t.settings.userMemoriesDesc}</p>
-
-                <div className="flex items-center gap-3">
-                  <input
-                    id="enable-memories"
-                    type="checkbox"
-                    checked={userMemoriesConfig.enabled}
-                    onChange={(e) => setUserMemoriesConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
-                    className="h-4 w-4 rounded"
-                  />
-                  <label htmlFor="enable-memories" className="text-sm font-medium">
-                    {t.settings.enableMemories}
-                  </label>
-                </div>
-
-                <div className="space-y-2">
-                  {userMemoriesConfig.memories.map((mem) => (
-                    <div key={mem.id} className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-                      <span className="flex-1 text-sm">{mem.text}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setUserMemoriesConfig((prev) => ({
-                            ...prev,
-                            memories: prev.memories.filter((m) => m.id !== mem.id),
-                          }))
-                        }
-                        className="shrink-0 text-[var(--muted)] hover:text-red-500"
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                {userMemoriesConfig.memories.length < 20 ? (
-                  <div className="space-y-2">
-                    <textarea
-                      value={memoryDraft}
-                      onChange={(e) => setMemoryDraft(e.target.value)}
-                      placeholder={t.settings.memoryPlaceholder}
-                      rows={3}
-                      className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm outline-none focus:border-[var(--foreground)]"
-                    />
-                    <div className="flex items-center justify-between">
-                      <span className={`text-xs ${memoryDraft.trim().split(/\s+/).filter(Boolean).length > 160 ? "text-red-500" : "text-[var(--muted)]"}`}>
-                        {t.settings.wordCount(memoryDraft.trim().split(/\s+/).filter(Boolean).length)}
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-xs text-[var(--muted)]">
+                        {t.settings.memoryCount(userMemoriesConfig.memories.length, 20)}
                       </span>
                       <button
                         type="button"
-                        disabled={
-                          !memoryDraft.trim() ||
-                          memoryDraft.trim().split(/\s+/).filter(Boolean).length > 160
-                        }
-                        onClick={() => {
-                          const text = memoryDraft.trim();
-                          if (!text) return;
-                          const words = text.split(/\s+/).filter(Boolean);
-                          if (words.length > 160) return;
-                          setUserMemoriesConfig((prev) => ({
-                            ...prev,
-                            memories: [...prev.memories, { id: makeId(), text }],
-                          }));
-                          setMemoryDraft("");
-                        }}
-                        className="rounded-xl border border-[var(--border)] px-4 py-1.5 text-sm font-medium transition-opacity hover:opacity-80 disabled:opacity-40"
+                        onClick={() => void saveMemoriesSettings()}
+                        disabled={settingsBusy !== null && settingsBusy !== "memories"}
+                        className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
                       >
-                        {t.settings.addMemory}
+                        {settingsBusy === "memories" ? t.settings.savingMemories : t.settings.saveMemories}
                       </button>
                     </div>
-                  </div>
-                ) : null}
+                  </section>
 
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-[var(--muted)]">
-                    {t.settings.memoryCount(userMemoriesConfig.memories.length, 20)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void saveMemoriesSettings()}
-                    disabled={settingsBusy !== null && settingsBusy !== "memories"}
-                    className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                  >
-                    {settingsBusy === "memories" ? t.settings.savingMemories : t.settings.saveMemories}
-                  </button>
+                  {/* Extended Thinking */}
+                  <section ref={registerSettingsSection("thinking")} className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-6">
+                    <div>
+                      <h3 className="font-semibold">{t.settings.extendedThinking}</h3>
+                      <p className="mt-1 text-sm text-[var(--muted)]">{t.settings.extendedThinkingDesc}</p>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm">{t.settings.enableExtendedThinking}</span>
+                      <button
+                        type="button"
+                        onClick={() => setThinkingConfig((prev) => ({ ...prev, anthropicExtendedThinking: !prev.anthropicExtendedThinking }))}
+                        className={cx(
+                          "relative h-6 w-11 rounded-full transition-colors",
+                          thinkingConfig.anthropicExtendedThinking ? "bg-[var(--foreground)]" : "bg-[var(--border)]",
+                        )}
+                      >
+                        <span
+                          className={cx(
+                            "absolute top-0.5 h-5 w-5 rounded-full bg-[var(--background)] transition-transform",
+                            thinkingConfig.anthropicExtendedThinking ? "translate-x-5" : "translate-x-0.5",
+                          )}
+                        />
+                      </button>
+                    </div>
+                    {thinkingConfig.anthropicExtendedThinking ? (
+                      <div className="space-y-2">
+                        <label className="text-sm font-medium">{t.settings.budgetTokens}</label>
+                        <p className="text-xs text-[var(--muted)]">{t.settings.budgetTokensDesc}</p>
+                        <input
+                          type="number"
+                          min={1000}
+                          max={32000}
+                          step={1000}
+                          value={thinkingConfig.anthropicBudgetTokens}
+                          onChange={(e) => {
+                            const v = parseInt(e.target.value, 10);
+                            if (!isNaN(v) && v >= 1000 && v <= 32000) {
+                              setThinkingConfig((prev) => ({ ...prev, anthropicBudgetTokens: v }));
+                            }
+                          }}
+                          className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-color)] px-3 py-2 text-sm"
+                        />
+                      </div>
+                    ) : null}
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void saveThinkingSettings()}
+                        disabled={settingsBusy !== null && settingsBusy !== "thinking"}
+                        className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                      >
+                        {settingsBusy === "thinking" ? t.settings.savingThinking : t.settings.saveThinking}
+                      </button>
+                    </div>
+                  </section>
                 </div>
-              </section>
-
-              {/* Extended Thinking */}
-              <section className="space-y-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-subtle)] p-6">
-                <div>
-                  <h3 className="font-semibold">{t.settings.extendedThinking}</h3>
-                  <p className="mt-1 text-sm text-[var(--muted)]">{t.settings.extendedThinkingDesc}</p>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm">{t.settings.enableExtendedThinking}</span>
-                  <button
-                    type="button"
-                    onClick={() => setThinkingConfig((prev) => ({ ...prev, anthropicExtendedThinking: !prev.anthropicExtendedThinking }))}
-                    className={cx(
-                      "relative h-6 w-11 rounded-full transition-colors",
-                      thinkingConfig.anthropicExtendedThinking ? "bg-[var(--foreground)]" : "bg-[var(--border)]",
-                    )}
-                  >
-                    <span
-                      className={cx(
-                        "absolute top-0.5 h-5 w-5 rounded-full bg-[var(--background)] transition-transform",
-                        thinkingConfig.anthropicExtendedThinking ? "translate-x-5" : "translate-x-0.5",
-                      )}
-                    />
-                  </button>
-                </div>
-                {thinkingConfig.anthropicExtendedThinking ? (
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium">{t.settings.budgetTokens}</label>
-                    <p className="text-xs text-[var(--muted)]">{t.settings.budgetTokensDesc}</p>
-                    <input
-                      type="number"
-                      min={1000}
-                      max={32000}
-                      step={1000}
-                      value={thinkingConfig.anthropicBudgetTokens}
-                      onChange={(e) => {
-                        const v = parseInt(e.target.value, 10);
-                        if (!isNaN(v) && v >= 1000 && v <= 32000) {
-                          setThinkingConfig((prev) => ({ ...prev, anthropicBudgetTokens: v }));
-                        }
-                      }}
-                      className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-color)] px-3 py-2 text-sm"
-                    />
-                  </div>
-                ) : null}
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => void saveThinkingSettings()}
-                    disabled={settingsBusy !== null && settingsBusy !== "thinking"}
-                    className="rounded-xl bg-[var(--foreground)] px-4 py-2 text-sm font-medium text-[var(--background)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                  >
-                    {settingsBusy === "thinking" ? t.settings.savingThinking : t.settings.saveThinking}
-                  </button>
-                </div>
-              </section>
+              </div>
             </div>
           </div>
         ) : null}
