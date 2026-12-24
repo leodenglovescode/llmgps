@@ -145,6 +145,12 @@ export function sanitizeConversationMessages(input: unknown) {
   return next;
 }
 
+const GPS_RESPONSE_MODES: Record<GpsResponsePayload["mode"], true> = {
+  gps: true,
+  debate: true,
+  single: true,
+};
+
 export function sanitizeGpsResponsePayload(input: unknown): GpsResponsePayload | null {
   if (!input || typeof input !== "object") {
     return null;
@@ -153,7 +159,7 @@ export function sanitizeGpsResponsePayload(input: unknown): GpsResponsePayload |
   const candidate = input as Partial<GpsResponsePayload>;
   const consensus = typeof candidate.consensus === "string" ? candidate.consensus.trim() : "";
 
-  if (!consensus || (candidate.mode !== "gps" && candidate.mode !== "single")) {
+  if (!consensus || GPS_RESPONSE_MODES[candidate.mode as GpsResponsePayload["mode"]] !== true) {
     return null;
   }
 
